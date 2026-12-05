@@ -1,23 +1,6 @@
 import { createKernel, isZeroBlock, resetDataDisk, type NetSpec } from "unkernel";
 import { APK_MIRROR_PATH } from "./protocol.ts";
 
-const PACKAGES = [
-	"xorg-server", "xf86-video-fbdev", "xf86-input-evdev",
-	"xfce4", "xfce4-terminal", "font-dejavu", "dbus", "dbus-x11", "adwaita-icon-theme",
-];
-
-/** Installs Xfce unless the disk already has it: a pod made from the image skips straight past it. */
-export const SETUP = `set -e
-sed -i 's#https://#http://#' /etc/apk/repositories
-grep -q '/community$' /etc/apk/repositories || sed -n 's#/main$#/community#p' /etc/apk/repositories >> /etc/apk/repositories
-if apk info -e xfce4-session xorg-server >/dev/null 2>&1; then
-	echo "xfce already on this disk"
-else
-	echo "installing xorg and xfce"
-	apk add --no-progress ${PACKAGES.join(" ")}
-fi
-sync`;
-
 /** Plain HTTP to Alpine's CDN goes to the same-origin proxy; nothing else leaves the guest. */
 export function netSpec(): NetSpec {
 	return {
@@ -32,11 +15,11 @@ export function netSpec(): NetSpec {
 
 export const distroUrl = () => `${globalThis.location.origin}/distros/alpine.erofs`;
 
+/** Alpine's repositories over plain HTTP (which netSpec routes), community included. */
+export const APK_REPOSITORIES = `sed -i 's#https://#http://#' /etc/apk/repositories
+grep -q '/community$' /etc/apk/repositories || sed -n 's#/main$#/community#p' /etc/apk/repositories >> /etc/apk/repositories`;
+
 const BLOCK = 4096;
-const BUILD_DISK = "w8s-xfce-build";
-/** Named after the setup script, so changing the packages builds a new image. */
-const IMAGE_FILE = `w8s-xfce-${fnv1a(SETUP)}.kwsparse.gz`;
-const IMAGE_PATTERN = /^w8s-xfce-[0-9a-f]+\.kwsparse(\.gz)?$/;
 
 /*
  * unkernel's OPFS disk layout (js/web/opfs-disk.ts), which this file reads
@@ -60,69 +43,91 @@ interface OpfsHeader {
 	complete: boolean;
 }
 
-let image: Promise<File> | undefined;
-const listeners = new Set<(text: string) => void>();
-const emit = (text: string) => listeners.forEach((l) => l(text));
-
 /**
- * Makes the OPFS data disk `name` a copy of the disk with Xfce installed,
- * streamed from the gzipped image a block at a time. The image is built once
- * per browser, and `onOutput` gets the build's output while this caller
- * waits on it.
+ * A data disk with packages installed by `setup`, built once per browser by
+ * a VM of its own and kept in OPFS as a gzipped image named after the setup
+ * script, so changing the script builds a new image.
  */
-export async function seedPodDisk(name: string, onOutput: (text: string) => void): Promise<void> {
-	listeners.add(onOutput);
-	try {
-		image ??= loadOrBuild().catch((err: unknown) => {
-			image = undefined;
-			throw err;
+export class DiskImage {
+	private image: Promise<File> | undefined;
+	private readonly listeners = new Set<(text: string) => void>();
+	private readonly file: string;
+	private readonly pattern: RegExp;
+	private readonly buildDisk: string;
+
+	constructor(
+		readonly id: string,
+		readonly label: string,
+		readonly setup: string,
+	) {
+		this.file = `w8s-${id}-${fnv1a(setup)}.kwsparse.gz`;
+		this.pattern = new RegExp(`^w8s-${id}-[0-9a-f]+\\.kwsparse(\\.gz)?$`);
+		this.buildDisk = `w8s-${id}-build`;
+	}
+
+	/**
+	 * Makes the OPFS data disk `name` a copy of this image, streamed from the
+	 * gzipped image a block at a time. `onOutput` gets the build's output
+	 * while this caller waits on it.
+	 */
+	async seed(name: string, onOutput: (text: string) => void): Promise<void> {
+		this.listeners.add(onOutput);
+		try {
+			this.image ??= this.loadOrBuild().catch((err: unknown) => {
+				this.image = undefined;
+				throw err;
+			});
+			await unpackDisk(await this.image, `${name}-v1`);
+		} finally {
+			this.listeners.delete(onOutput);
+		}
+	}
+
+	private emit(text: string): void {
+		this.listeners.forEach((l) => l(text));
+	}
+
+	private async loadOrBuild(): Promise<File> {
+		const root = await navigator.storage.getDirectory();
+		for await (const name of (root as unknown as { keys(): AsyncIterable<string> }).keys()) {
+			if (this.pattern.test(name) && name !== this.file) await root.removeEntry(name);
+		}
+		const saved = await root.getFileHandle(this.file).then((h) => h.getFile(), () => undefined);
+		if (saved?.size) return saved;
+		return await this.build(await root.getFileHandle(this.file, { create: true }));
+	}
+
+	/** A VM of its own runs the setup on an empty disk, so no running pod's disk is read while in use. */
+	private async build(out: FileSystemFileHandle): Promise<File> {
+		await resetDataDisk({ name: this.buildDisk, backend: "opfs" }).catch(() => {});
+		this.emit(`building the ${this.label} disk image, once for this browser\n`);
+		const started = performance.now();
+		const vm = await createKernel({
+			worker: true,
+			distro: distroUrl(),
+			disks: [{ kind: "data", template: "bundled", backend: "opfs", name: this.buildDisk }],
+			net: netSpec(),
+			memoryMiB: 512,
+			cpus: 1,
 		});
-		await unpackDisk(await image, `${name}-v1`);
-	} finally {
-		listeners.delete(onOutput);
+		try {
+			const setup = await vm.spawn("sh", ["-c", `${this.setup} 2>&1`], { user: "root", pty: false });
+			setup.stderr.cancel();
+			const decoder = new TextDecoder();
+			await setup.stdout.pipeTo(new WritableStream<Uint8Array>({ write: (b) => this.emit(decoder.decode(b, { stream: true })) }));
+			const end = await setup.ended;
+			if (end.type !== "exit" || end.code !== 0) throw new Error(`${this.label} image build failed: ${JSON.stringify(end)}`);
+		} finally {
+			vm.stop();
+			await Promise.race([vm.exited.catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
+		}
+		await packDisk(`${this.buildDisk}-v1`, await out.createWritable());
+		await resetDataDisk({ name: this.buildDisk, backend: "opfs" });
+		const file = await out.getFile();
+		const seconds = ((performance.now() - started) / 1000).toFixed(0);
+		this.emit(`${this.label} disk image built in ${seconds}s: ${(file.size / 1048576).toFixed(0)} MiB gzipped\n`);
+		return file;
 	}
-}
-
-async function loadOrBuild(): Promise<File> {
-	const root = await navigator.storage.getDirectory();
-	for await (const name of (root as unknown as { keys(): AsyncIterable<string> }).keys()) {
-		if (IMAGE_PATTERN.test(name) && name !== IMAGE_FILE) await root.removeEntry(name);
-	}
-	const saved = await root.getFileHandle(IMAGE_FILE).then((h) => h.getFile(), () => undefined);
-	if (saved?.size) return saved;
-	return await build(await root.getFileHandle(IMAGE_FILE, { create: true }));
-}
-
-/** A VM of its own installs Xfce onto an empty disk, so no running pod's disk is read while in use. */
-async function build(out: FileSystemFileHandle): Promise<File> {
-	await resetDataDisk({ name: BUILD_DISK, backend: "opfs" }).catch(() => {});
-	emit("building the Xfce disk image, once for this browser\n");
-	const started = performance.now();
-	const vm = await createKernel({
-		worker: true,
-		distro: distroUrl(),
-		disks: [{ kind: "data", template: "bundled", backend: "opfs", name: BUILD_DISK }],
-		net: netSpec(),
-		memoryMiB: 512,
-		cpus: 1,
-	});
-	try {
-		const setup = await vm.spawn("sh", ["-c", `${SETUP} 2>&1`], { user: "root", pty: false });
-		setup.stderr.cancel();
-		const decoder = new TextDecoder();
-		await setup.stdout.pipeTo(new WritableStream<Uint8Array>({ write: (b) => emit(decoder.decode(b, { stream: true })) }));
-		const end = await setup.ended;
-		if (end.type !== "exit" || end.code !== 0) throw new Error(`Xfce image build failed: ${JSON.stringify(end)}`);
-	} finally {
-		vm.stop();
-		await Promise.race([vm.exited.catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
-	}
-	await packDisk(`${BUILD_DISK}-v1`, await out.createWritable());
-	await resetDataDisk({ name: BUILD_DISK, backend: "opfs" });
-	const file = await out.getFile();
-	const seconds = ((performance.now() - started) / 1000).toFixed(0);
-	emit(`Xfce disk image built in ${seconds}s: ${(file.size / 1048576).toFixed(0)} MiB gzipped\n`);
-	return file;
 }
 
 /** Writes a stopped OPFS disk's non-zero blocks to `out` as a gzipped kwsparse image, an extent at a time. */

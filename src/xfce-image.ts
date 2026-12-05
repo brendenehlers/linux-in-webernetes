@@ -10,7 +10,25 @@ import {
 	type DesktopStatus,
 } from "./protocol.ts";
 import { screens, type DesktopScreen } from "./screens.ts";
-import { SETUP, distroUrl, netSpec, seedPodDisk } from "./xfce-disk.ts";
+import { APK_REPOSITORIES, DiskImage, distroUrl, netSpec } from "./disk-image.ts";
+
+const PACKAGES = [
+	"xorg-server", "xf86-video-fbdev", "xf86-input-evdev",
+	"xfce4", "xfce4-terminal", "font-dejavu", "dbus", "dbus-x11", "adwaita-icon-theme",
+];
+
+/** Installs Xfce unless the disk already has it: a pod made from the image skips straight past it. */
+const SETUP = `set -e
+${APK_REPOSITORIES}
+if apk info -e xfce4-session xorg-server >/dev/null 2>&1; then
+	echo "xfce already on this disk"
+else
+	echo "installing xorg and xfce"
+	apk add --no-progress ${PACKAGES.join(" ")}
+fi
+sync`;
+
+const XFCE_DISK = new DiskImage("xfce", "Xfce", SETUP);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const POD_DISK_PREFIX = "w8s-pod-";
@@ -78,7 +96,7 @@ export class XfceImage extends w8s.BaseImage {
 		// A restarted container finds its disk; a new pod's disk is a copy of the Xfce image.
 		if (!(await dataDiskInfo({ name: disk, backend: "opfs" })).complete) {
 			this.set("installing", "copying the Xfce disk image", ctx);
-			await seedPodDisk(disk, (text) => {
+			await XFCE_DISK.seed(disk, (text) => {
 				ctx.writeStdout(text);
 				const line = text.trim().split("\n").at(-1);
 				if (line) this.status = { ...this.status, detail: line };
