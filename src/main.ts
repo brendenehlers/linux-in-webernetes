@@ -203,7 +203,7 @@ function desktopTile(cluster: w8s.Cluster, view: DesktopView): HTMLElement {
 	screen.append(statusOverlay());
 	screen.onclick = () => openFocus(view);
 
-	const foot = el("div", "tile-foot");
+	const head = el("div", "tile-head");
 	// The prefix gives way first on a narrow tile, so the suffix that tells replicas apart stays.
 	const cut = view.name.lastIndexOf("-") + 1;
 	const name = el("span", "tile-name mono");
@@ -226,8 +226,8 @@ function desktopTile(cluster: w8s.Cluster, view: DesktopView): HTMLElement {
 		del.disabled = true;
 		await cluster.api.corev1.deleteNamespacedPod({ name: view.name, namespace: view.namespace }).catch(() => {});
 	};
-	foot.append(el("span", "dot tone-muted"), name, el("span", "restarts mono"), del);
-	tile.append(screen, foot);
+	head.append(el("span", "dot tone-muted"), name, el("span", "restarts mono"), del);
+	tile.append(head, screen);
 	return tile;
 }
 

@@ -126,7 +126,7 @@ main { overflow: auto; }
 .spinner { width: 16px; height: 16px; border: 2px solid var(--line-strong); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
-.tile-foot { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 4px 0 10px; border-top: 1px solid var(--line); }
+.tile-head { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 4px 0 10px; border-bottom: 1px solid var(--line); }
 .tile-name { flex: 1; min-width: 0; display: flex; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .tile-name > :first-child { overflow: hidden; text-overflow: ellipsis; }
 .tile-name > :last-child { flex: none; }
