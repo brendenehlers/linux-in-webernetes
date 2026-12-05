@@ -123,32 +123,41 @@ as in Kubernetes. Stop sends the signal to the container's PID 1, so a
 process that handles SIGTERM shuts down cleanly. `kubectl exec` and exec
 probes enter the container's namespaces with `nsenter`.
 
-The pod's network is a network namespace in the guest with the pod's IP,
-joined to the VM's own namespace by a veth pair, so the pod owns every port
-on its address and its containers share `localhost`:
+The pod's network is a network namespace in the guest with two links, so the
+pod owns every port on its address and its containers share `localhost`:
 
-- Inbound, the pod listens on the cluster network on each declared
-  `containerPort` and each port the image exposes. A connection crosses to
-  the guest over vsock, and socat in the VM's namespace connects it to the
-  pod's IP.
-- Outbound, each Service's ClusterIP sits on the VM's loopback with a socat
-  listener per port, which crosses back over vsock to the cluster network.
-  The pod's `/etc/hosts` names every Service
-  (`web`, `web.default.svc.cluster.local`), refreshed every 5 seconds.
+- `eth0` has the pod's IP, on a veth pair to the VM's own namespace.
+  - Inbound, the pod listens on the cluster network on each declared
+    `containerPort` and each port the image exposes. A connection crosses
+    to the guest over vsock, and socat in the VM's namespace connects it to
+    the pod's IP.
+  - To Services, the Service range (`10.96.0.0/12`) routes over the veth.
+    Each Service's ClusterIP sits on the VM's loopback with a socat listener
+    per port, which crosses back over vsock to the cluster network. The
+    pod's `/etc/hosts` names every Service (`web`,
+    `web.default.svc.cluster.local`), refreshed every 5 seconds.
+- `eth1` is the VM's own NIC, moved into the pod, with the default route.
+  Its other end is unkernel's network stack in the page, which hands each
+  TCP connection and UDP flow to a Wisp server (`wisp-server.ts`, on the dev
+  server at `/wisp/`), which dials the real host. So containers reach the
+  internet as they would anywhere, with no proxy settings: `curl
+  https://example.com`, `apk add`, an ngrok agent.
 
 So pods reach each other through Services and their names, not pod IPs. The
 VM stops, and its disk is removed, once the pod is deleted or has finished.
 
-There is no NAT to the internet and no DNS for outside names. A pod gets out
-through an HTTP CONNECT proxy at `169.254.1.1:3128`, its gateway, for clients
-that take a proxy (`curl -x http://169.254.1.1:3128 https://example.com`,
-`https_proxy=...`, ngrok's `proxy_url`). socat in the VM carries each
-connection over vsock to the page, the page carries it over a WebSocket to
-`/egress` on the dev server (`egress-proxy.ts`), and the dev server dials the
-host the client named, resolving it there. It only dials public addresses, so
-a pod cannot reach this machine or its LAN, and only the page's own origin can
-open the WebSocket. Only CONNECT is supported, so a plain `http://` request
-through it gets a 405.
+The pod's nameserver is unkernel's resolver (`10.0.2.3`). It answers every
+name with a placeholder address (in `198.18.0.0/15`), and the Wisp server
+resolves the real name when the container connects, so a name that does not
+exist fails at connect, as a reset, not at lookup. For the same reason the
+pod's `resolv.conf` has no search domains, which would always match first:
+cluster names come from `/etc/hosts` instead. The Wisp server dials only
+public addresses, so a pod cannot reach this machine or its network, and
+only the page's own origin can connect to it.
+
+unkernel's network is `10.0.2.0/24`, so the cluster's pods take their
+addresses from `10.244.0.0/16` (one `/24` per node, through webernetes'
+`podSubnet` option), clear of it.
 
 ## How a desktop pod works
 
@@ -191,8 +200,8 @@ and `kubectl exec` run in the guest.
 
 Alpine's mirrors send no CORS headers, so the VMs fetch packages through
 `/apk-mirror`, which `vite.config.ts` proxies to `dl-cdn.alpinelinux.org`.
-Hosting elsewhere needs that rewrite, the `/registry/` one and the `/egress`
-WebSocket, plus the
+Hosting elsewhere needs that rewrite, the `/registry/` one and the Wisp
+server at `/wisp/`, plus the
 `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` headers.
 
 ## Layout
@@ -203,7 +212,7 @@ WebSocket, plus the
 | `src/disk-image.ts` | Building and keeping a VM disk image from a setup script, and copying it to a pod's disk |
 | `src/oci.ts` | Pulling images from registries: references, tokens, manifests, cached blobs, layer whiteouts |
 | `src/oci-image.ts` | The image source for real images, and the container they run as |
-| `egress-proxy.ts` | The dev server's way out for pods: the `/egress` WebSocket and the CONNECT proxy behind it |
+| `wisp-server.ts` | The Wisp server the VMs reach the internet through |
 | `examples/` | Manifests, copied into the kubectl VM at `/examples` |
 | `src/pod-vm.ts` | A pod's VM: its network namespace, Service proxies, image layout, containers and exec |
 | `src/protocol.ts` | The HTTP contract between a desktop pod and the cluster |

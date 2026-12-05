@@ -1,13 +1,13 @@
 import { createKernel, isZeroBlock, resetDataDisk, type NetSpec } from "unkernel";
-import { APK_MIRROR_PATH } from "./protocol.ts";
+import { APK_MIRROR_PATH, WISP_PATH } from "./protocol.ts";
 
-/** Plain HTTP to Alpine's CDN goes to the same-origin proxy; nothing else leaves the guest. */
+/** Plain HTTP to Alpine's CDN goes to the same-origin proxy; everything else to the internet through the Wisp server. */
 export function netSpec(): NetSpec {
 	return {
 		kind: "net",
 		backend: {
 			kind: "wisp",
-			servers: "wss://no-wisp.invalid/",
+			servers: `${globalThis.location.origin.replace(/^http/, "ws")}${WISP_PATH}`,
 			routes: { "dl-cdn.alpinelinux.org": `${globalThis.location.origin}${APK_MIRROR_PATH}` },
 		},
 	};

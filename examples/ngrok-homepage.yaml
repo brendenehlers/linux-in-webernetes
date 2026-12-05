@@ -1,5 +1,4 @@
 # A homepage served by nginx, and an ngrok agent that puts it on a public URL.
-# The agent reaches ngrok through the pod's HTTP proxy, 169.254.1.1:3128.
 #
 #   envsubst '$NGROK_ACCESS_TOKEN' < /examples/ngrok-homepage.yaml | kubectl apply -f -
 #   kubectl logs deploy/ngrok | grep -o 'url=.*'
@@ -73,12 +72,7 @@ spec:
       containers:
         - name: ngrok
           image: ngrok/ngrok:latest
-          # The agent takes its proxy from its config file, not the environment.
-          command: ["/bin/sh", "-c"]
-          args:
-            - |
-              printf 'version: 3\nagent:\n  proxy_url: http://169.254.1.1:3128\n' > /var/lib/ngrok/proxy.yml
-              exec ngrok http http://homepage:80 --log stdout --config /var/lib/ngrok/ngrok.yml,/var/lib/ngrok/proxy.yml
+          args: ["http", "http://homepage:80", "--log", "stdout"]
           env:
             - name: NGROK_AUTHTOKEN
               value: "$NGROK_ACCESS_TOKEN"

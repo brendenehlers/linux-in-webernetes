@@ -45,13 +45,19 @@ class OciImage implements w8s.ImageDefinition {
 	private started = false;
 	private pod: PodVm | undefined;
 	private running: Running | undefined;
+	/** Settles once the main process has started, or failed to: a kubectl exec may arrive while the image is still laid out. */
+	private readonly launched = Promise.withResolvers<void>();
 
 	constructor(private readonly image: PulledImage) {}
 
 	async exec(ctx: w8s.ProcessContext, argv: readonly string[]): Promise<number> {
 		if (this.started) return await this.execIn(ctx, argv);
 		this.started = true;
-		return await this.runMain(ctx);
+		try {
+			return await this.runMain(ctx);
+		} finally {
+			this.launched.resolve();
+		}
 	}
 
 	/** Kubernetes' rule: command replaces ENTRYPOINT, and args replace CMD. */
@@ -82,6 +88,7 @@ class OciImage implements w8s.ImageDefinition {
 			for (const port of ports) pod.expose(ctx, port);
 			const running = await pod.start(ctx, { image: this.image, argv }, write);
 			this.running = running;
+			this.launched.resolve();
 			const killed = ctx.waitUntilKilled().then(() => undefined);
 			const code = await Promise.race([running.exited, killed]);
 			if (code !== undefined) return code;
@@ -96,6 +103,7 @@ class OciImage implements w8s.ImageDefinition {
 	}
 
 	private async execIn(ctx: w8s.ProcessContext, argv: readonly string[]): Promise<number> {
+		await this.launched.promise;
 		if (!this.pod || !this.running) {
 			ctx.writeStderr("container is not running\n");
 			return 126;

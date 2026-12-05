@@ -33,5 +33,9 @@ export type DesktopInput =
 	| { t: "key"; code: string; down: boolean }
 	| { t: "release" };
 export const REGISTRY_PATH = "/registry";
-/** The WebSocket that carries a pod's proxied connection out of the cluster (see egress-proxy.ts). */
-export const EGRESS_PATH = "/egress";
+/** The Wisp server the VMs reach the internet through (see wisp-server.ts); the trailing slash is Wisp's. */
+export const WISP_PATH = "/wisp/";
+
+/** The cluster's Service range, and the range its nodes' pod CIDRs come from (clear of unkernel's 10.0.2.0/24). */
+export const SERVICE_CIDR = "10.96.0.0/12";
+export const POD_SUBNET = "10.244.0.0/16";
