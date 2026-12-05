@@ -1,0 +1,85 @@
+import * as w8s from "@ngrok/webernetes";
+import { DESKTOP_PORT, type DesktopFrame, type DesktopInput, type DesktopStatus } from "./protocol.ts";
+import { XfceImage } from "./xfce-image.ts";
+
+export const NAMESPACE = "default";
+const NODE_PORT_BASE = 30800;
+
+export interface DesktopRef {
+	name: string;
+	nodePort: number;
+}
+
+export async function startCluster(): Promise<w8s.Cluster> {
+	const cluster = new w8s.Cluster();
+	cluster.registerImage(XfceImage);
+	await cluster.init();
+	return cluster;
+}
+
+/** A bare Pod plus a NodePort Service that selects only it, so each desktop is reachable on its own. */
+export async function addDesktop(cluster: w8s.Cluster, index: number): Promise<DesktopRef> {
+	const name = `xfce-${index}`;
+	const nodePort = NODE_PORT_BASE + index;
+	await cluster.apply([
+		{
+			apiVersion: "v1",
+			kind: "Pod",
+			metadata: { name, namespace: NAMESPACE, labels: { app: "xfce", desktop: name } },
+			spec: {
+				containers: [
+					{
+						name: "desktop",
+						image: `${XfceImage.imageName}:${XfceImage.imageVersion}`,
+						ports: [{ name: "desktop", containerPort: DESKTOP_PORT }],
+						readinessProbe: {
+							exec: { command: ["pgrep", "xfdesktop"] },
+							initialDelaySeconds: 5,
+							periodSeconds: 5,
+							timeoutSeconds: 5,
+						},
+					},
+				],
+			},
+		},
+		{
+			apiVersion: "v1",
+			kind: "Service",
+			metadata: { name, namespace: NAMESPACE },
+			spec: {
+				type: "NodePort",
+				selector: { desktop: name },
+				ports: [{ port: DESKTOP_PORT, targetPort: DESKTOP_PORT, nodePort, protocol: "TCP" }],
+			},
+		},
+	]);
+	return { name, nodePort };
+}
+
+export async function deleteDesktop(cluster: w8s.Cluster, name: string): Promise<void> {
+	await cluster.api.corev1.deleteNamespacedService({ name, namespace: NAMESPACE }).catch(() => {});
+	await cluster.api.corev1.deleteNamespacedPod({ name, namespace: NAMESPACE }).catch(() => {});
+}
+
+/** Talks to one desktop pod the way an outside client would: through a node's NodePort. */
+export class DesktopClient {
+	constructor(private readonly cluster: w8s.Cluster, readonly ref: DesktopRef) {}
+
+	private url(path: string): string {
+		return `http://node-1:${this.ref.nodePort}${path}`;
+	}
+
+	async status(): Promise<DesktopStatus | undefined> {
+		const r = await this.cluster.fetch(this.url("/status")).catch(() => undefined);
+		return r && r.status === 200 ? (JSON.parse(r.body) as DesktopStatus) : undefined;
+	}
+
+	async frame(after: number): Promise<DesktopFrame | undefined> {
+		const r = await this.cluster.fetch(this.url(`/frame?after=${after}`)).catch(() => undefined);
+		return r && r.status === 200 ? (JSON.parse(r.body) as DesktopFrame) : undefined;
+	}
+
+	async input(events: DesktopInput[]): Promise<void> {
+		await this.cluster.fetch(this.url("/input"), { method: "POST", body: JSON.stringify(events) }).catch(() => {});
+	}
+}

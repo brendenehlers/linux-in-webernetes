@@ -1,0 +1,19 @@
+{
+  "name": "linux-in-webernetes",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "distro": "node scripts/fetch-distro.mjs",
+    "dev": "npm run distro && vite",
+    "build": "npm run distro && tsc --noEmit && vite build",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ngrok/webernetes": "^0.6.1",
+    "unkernel": "^0.3.0-261202-b033dc7"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  }
+}

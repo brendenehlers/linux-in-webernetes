@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<title>linux-in-webernetes</title>
+		<link rel="stylesheet" href="/src/style.css" />
+	</head>
+	<body>
+		<header class="top">
+			<h1>linux-in-webernetes</h1>
+			<p class="tagline">Kubernetes in your browser, scheduling Linux kernels in your browser, running Xfce in your browser.</p>
+			<div class="actions">
+				<button id="add" disabled>+ desktop pod</button>
+				<span id="cluster-status">starting cluster…</span>
+			</div>
+		</header>
+		<main id="nodes"></main>
+		<div id="viewer" hidden>
+			<div class="viewer-bar">
+				<span id="viewer-title"></span>
+				<span class="hint">click the screen to type into it</span>
+				<button id="viewer-close">close</button>
+			</div>
+			<img id="viewer-screen" alt="" draggable="false" tabindex="0" />
+		</div>
+		<script type="module" src="/src/main.ts"></script>
+	</body>
+</html>
