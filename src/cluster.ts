@@ -25,10 +25,10 @@ async function collectOrphanDisks(): Promise<void> {
 	for (const name of names) await dir.removeEntry(name, { recursive: true }).catch(() => {});
 }
 
-export async function startCluster(): Promise<w8s.Cluster> {
+export async function startCluster(options: { desktops: boolean }): Promise<w8s.Cluster> {
 	await collectOrphanDisks();
 	const cluster = new w8s.Cluster();
-	cluster.registerImage(XfceImage);
+	if (options.desktops) cluster.registerImage(XfceImage);
 	cluster.addImageSource(new OciSource());
 	await cluster.init();
 	return cluster;

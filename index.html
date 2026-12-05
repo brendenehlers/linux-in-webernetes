@@ -11,7 +11,7 @@
 			<div class="brand">
 				<span class="brand-name">linux-in-webernetes</span>
 			</div>
-			<div class="deploy" aria-label="Desktop deployment">
+			<div class="deploy" aria-label="Desktop deployment" hidden>
 				<span>pods</span>
 				<div class="stepper" role="group" aria-label="Replicas">
 					<button id="remove" disabled aria-label="Remove a desktop">−</button>
@@ -31,7 +31,15 @@
 		</header>
 
 		<main id="main">
-			<div id="wall" class="wall"></div>
+			<div id="wall" class="wall">
+				<div class="empty">
+					<p>Pods run real container images, pulled from their registry, in a Linux VM per pod in this tab. Try it in the terminal below:</p>
+					<pre>kubectl create deployment web --image=nginx:alpine --port=80
+kubectl expose deployment web --port=80
+kubectl run curl --image=alpine/curl --restart=Never -- curl -s http://web
+kubectl logs curl</pre>
+				</div>
+			</div>
 			<section id="focus" class="focus" hidden aria-label="Desktop">
 				<div class="focus-bar">
 					<button id="focus-back" class="icon-button" aria-label="Back to all desktops" title="Back (Esc)">←</button>

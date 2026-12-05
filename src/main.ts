@@ -9,6 +9,14 @@ const STATUS_INTERVAL_MS = 1000;
 const THUMBNAIL_INTERVAL_MS = 250;
 const MAX_EVENTS = 40;
 const UNSCHEDULED = "";
+/** `?desktops` turns on the Xfce desktops; `?desktops=N` starts N of them. */
+const DESKTOP_REPLICAS = desktopReplicas(new URLSearchParams(location.search).get("desktops"));
+
+function desktopReplicas(param: string | null): number | undefined {
+	if (param === null) return undefined;
+	const n = Number(param || 1);
+	return Number.isInteger(n) && n >= 0 ? n : 1;
+}
 
 const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") => {
@@ -59,10 +67,10 @@ const focusScreen = $<HTMLCanvasElement>("#focus-screen");
 async function main(): Promise<void> {
 	const support = await checkSupport();
 	if (!crossOriginIsolated || !support.ok) {
-		wall.append(el("p", "hint", ["Unsupported browser.", ...(crossOriginIsolated ? [] : ["The page is not cross-origin isolated."]), ...support.problems].join(" ")));
+		wall.replaceChildren(el("p", "hint", ["Unsupported browser.", ...(crossOriginIsolated ? [] : ["The page is not cross-origin isolated."]), ...support.problems].join(" ")));
 		return;
 	}
-	const cluster = await startCluster();
+	const cluster = await startCluster({ desktops: DESKTOP_REPLICAS !== undefined });
 	nodePanel(UNSCHEDULED);
 	shell = mountShell($("#terminal"), cluster);
 	wireDrawer();
@@ -74,7 +82,14 @@ async function main(): Promise<void> {
 	await cluster.informer("deployments", (type, d) => onDeployment(type, d)).start();
 	await cluster.informer("events", (type, e) => onEvent(type, e)).start();
 
-	await createDesktops(cluster, Number(new URLSearchParams(location.search).get("desktops") ?? 1));
+	if (DESKTOP_REPLICAS !== undefined) await wireDesktops(cluster, DESKTOP_REPLICAS);
+	setInterval(renderEvents, 5000);
+	requestAnimationFrame(render);
+}
+
+async function wireDesktops(cluster: w8s.Cluster, replicas: number): Promise<void> {
+	$<HTMLElement>(".deploy").hidden = false;
+	await createDesktops(cluster, replicas);
 	const add = $<HTMLButtonElement>("#add");
 	const remove = $<HTMLButtonElement>("#remove");
 	// One scale at a time: each reads the replicas the last one wrote.
@@ -85,9 +100,6 @@ async function main(): Promise<void> {
 	add.onclick = scaleBy(1);
 	remove.onclick = scaleBy(-1);
 	add.disabled = remove.disabled = false;
-
-	setInterval(renderEvents, 5000);
-	requestAnimationFrame(render);
 }
 
 
