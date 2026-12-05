@@ -62,9 +62,12 @@ export class XfceImage extends w8s.BaseImage {
 		return r.exitCode ?? 1;
 	}
 
+	private readonly startedAt = performance.now();
+
 	private set(phase: DesktopPhase, detail: string, ctx?: w8s.ProcessContext): void {
 		this.status = { ...this.status, phase, detail };
-		ctx?.writeStdout(`[${phase}] ${detail}\n`);
+		const elapsed = ((performance.now() - this.startedAt) / 1000).toFixed(1);
+		ctx?.writeStdout(`[${phase} +${elapsed}s] ${detail}\n`);
 	}
 
 	private async runDesktop(ctx: w8s.ProcessContext): Promise<number> {
