@@ -1,7 +1,6 @@
 import * as w8s from "@ngrok/webernetes";
-import { createKernel, domButtonToLinux, domCodeToLinux, resetDataDisk, type WorkerKernel } from "unkernel";
+import { createKernel, dataDiskInfo, domButtonToLinux, domCodeToLinux, resetDataDisk, type WorkerKernel } from "unkernel";
 import {
-	APK_MIRROR_PATH,
 	DESKTOP_PORT,
 	SCREEN,
 	type DesktopFrame,
@@ -9,21 +8,7 @@ import {
 	type DesktopPhase,
 	type DesktopStatus,
 } from "./protocol.ts";
-
-const PACKAGES = [
-	"xorg-server", "xf86-video-fbdev", "xf86-input-evdev",
-	"xfce4", "xfce4-terminal", "font-dejavu", "dbus", "dbus-x11", "adwaita-icon-theme",
-];
-
-const SETUP = `set -e
-sed -i 's#https://#http://#' /etc/apk/repositories
-grep -q '/community$' /etc/apk/repositories || sed -n 's#/main$#/community#p' /etc/apk/repositories >> /etc/apk/repositories
-if apk info -e xfce4-session xorg-server >/dev/null 2>&1; then
-	echo "xfce already on this pod's disk"
-else
-	echo "installing xorg and xfce onto this pod's disk"
-	apk add --no-progress ${PACKAGES.join(" ")}
-fi`;
+import { SETUP, distroUrl, netSpec, xfceDiskImage } from "./xfce-disk.ts";
 
 const FRAME_INTERVAL_MS = 100;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -86,27 +71,32 @@ export class XfceImage extends w8s.BaseImage {
 	}
 
 	private async start(ctx: w8s.ProcessContext): Promise<WorkerKernel> {
-		const origin = globalThis.location.origin;
-		this.set("booting", `kernel in a worker, disk ${diskName(ctx.pod.uid)}`, ctx);
+		const disk = diskName(ctx.pod.uid);
+		// A restarted container finds its disk; a new pod's disk is made from the Xfce image.
+		const fresh = !(await dataDiskInfo({ name: disk, backend: "opfs" })).complete;
+		let template: Uint8Array | "bundled" = "bundled";
+		if (fresh) {
+			this.set("installing", "waiting for the Xfce disk image", ctx);
+			const image = await xfceDiskImage((text) => {
+				ctx.writeStdout(text);
+				const line = text.trim().split("\n").at(-1);
+				if (line) this.status = { ...this.status, detail: line };
+			});
+			template = new Uint8Array(await image.arrayBuffer());
+		}
+		this.set("booting", `kernel in a worker, disk ${disk}${fresh ? " from the Xfce image" : ""}`, ctx);
 		const vm = await createKernel({
 			worker: true,
-			distro: `${origin}/distros/alpine.erofs`,
-			disks: [{ kind: "data", template: "bundled", backend: "opfs", name: diskName(ctx.pod.uid) }],
-			net: {
-				kind: "net",
-				backend: {
-					kind: "wisp",
-					servers: "wss://no-wisp.invalid/",
-					routes: { "dl-cdn.alpinelinux.org": `${origin}${APK_MIRROR_PATH}` },
-				},
-			},
+			distro: distroUrl(),
+			disks: [{ kind: "data", template, backend: "opfs", name: disk }],
+			net: netSpec(),
 			display: { ...SCREEN },
 			memoryMiB: 512,
 			cpus: 1,
 		});
 		this.vm = vm;
 
-		this.set("installing", "apk add xorg + xfce", ctx);
+		this.set("installing", "checking for xorg + xfce", ctx);
 		const setup = await vm.spawn("sh", ["-c", `${SETUP} 2>&1`], { user: "root", pty: false });
 		setup.stderr.cancel();
 		const decoder = new TextDecoder();

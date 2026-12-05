@@ -13,8 +13,9 @@ npm run dev
 ```
 
 Open http://localhost:5173. `?desktops=N` sets how many desktop pods start
-(default 1). A pod's first start installs Xfce, about a minute, and the
-desktop takes another 30 to 60 seconds to paint. Needs JSPI: Chrome or Edge
+(default 1). The first desktop in a browser builds a disk image with Xfce
+installed, about 45 seconds; every later pod starts its session in about 6
+seconds. The desktop takes another 30 to 60 seconds to paint. Needs JSPI: Chrome or Edge
 137+, Firefox 153+, Safari 27+.
 
 The terminal at the bottom is bash in a separate Linux VM with Alpine's
@@ -53,9 +54,16 @@ IndexedDB, so kubectl is installed once.
 
 The image `unkernel/xfce:4.20` is `src/xfce-image.ts`. Each pod gets its own
 kernel in its own Web Worker and its own ext4 disk in OPFS, which is removed
-when the pod is deleted. On first start it boots stock Alpine, runs
-`apk add xorg-server xfce4 ...` onto that disk, and starts Xorg on `/dev/fb0`
-and `xfce4-session`. It serves its screen and input over the pod network on
+when the pod is deleted. A new pod's disk is a copy of the Xfce disk image
+(`src/xfce-disk.ts`); a restarted container keeps its disk. The guest starts
+Xorg on `/dev/fb0` and `xfce4-session`.
+
+The image is built once per browser: a VM of its own boots stock Alpine, runs
+`apk add xorg-server xfce4 ...` onto an empty OPFS disk, and stops. Its
+non-zero blocks are packed into a kwsparse file (about 630 MiB) in the OPFS
+root, named after a hash of the setup script, so changing the packages builds
+a new image and deletes the old one. Pods that start during the build wait for
+it and show its output in their logs. It serves its screen and input over the pod network on
 port 6080 (`GET /frame`, `GET /status`, `POST /input`), and the page talks to
 it only through `cluster.fetch()`. The readiness probe and `kubectl exec` run
 in the guest.
@@ -70,7 +78,8 @@ Hosting elsewhere needs that rewrite plus the
 
 | Path | What it is |
 | --- | --- |
-| `src/xfce-image.ts` | The image: kernel, disk, install, screen server, exec |
+| `src/xfce-image.ts` | The image: kernel, disk, screen server, exec |
+| `src/xfce-disk.ts` | Building and keeping the disk image with Xfce installed |
 | `src/protocol.ts` | The HTTP contract between a desktop pod and its viewer |
 | `src/cluster.ts` | Cluster start, pod manifests, the desktop client |
 | `src/apiserver.ts` | The Kubernetes REST API over the webernetes client |
