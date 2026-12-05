@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.log
+spike/data.img
+spike/run*.out
+spike/frames/t*.png
+public/distros/
