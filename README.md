@@ -14,16 +14,26 @@ npm run dev
 
 Open http://localhost:5173. The desktops are the replicas of the Deployment
 `xfce`; `?desktops=N` sets how many it starts with (default 1), and the
-`− desktop` and `+ desktop` buttons scale it. A card's `×` deletes that pod,
-and the Deployment replaces it with a fresh desktop. The first desktop in a
+`−` and `+` stepper in the header scales it, next to its ready count.
+
+The page is a wall of nodes. Each node panel shows its Ready state, a live
+thumbnail of every desktop scheduled on it, and a chip for any other pod (from
+`kubectl run`, say); pods waiting for a node sit in an "unscheduled" panel.
+Until a desktop paints, its tile shows what the pod is doing. Click a tile, or
+`open`, to view that desktop full size and control it: click its screen to give
+it the keyboard, and `← wall` or Esc goes back. A tile's `delete` asks for a
+second click, then deletes the pod, and the Deployment replaces it with a fresh
+desktop. The events strip in the header shows the latest cluster event and
+opens the recent ones, with repeats counted. The first desktop in a
 browser builds a disk image with Xfce installed, about 65 seconds; every later
 pod starts its session in about 6 to 14 seconds (more when several start at
 once). The desktop takes another minute or two to paint: all of Xfce's startup
 runs on the guest's one emulated CPU. Needs JSPI: Chrome or Edge 137+,
 Firefox 153+, Safari 27+.
 
-The terminal at the bottom is bash in a separate Linux VM with Alpine's
-kubectl (`k` works too, with completion), pointed at the cluster:
+The terminal drawer at the bottom (ctrl + ` toggles it) is bash in a separate
+Linux VM with Alpine's kubectl (`k` works too, with completion), pointed at the
+cluster:
 
 ```sh
 kubectl get deploy,rs,pods -o wide
@@ -89,7 +99,7 @@ pixels onto a canvas whenever they change and calls the input devices
 directly. That bypasses webernetes, whose pod network carries only whole text
 bodies, and drops JPEG encoding, base64 and polling. The open viewer redraws on
 every animation frame (68 a second with the pointer moving, about 50 ms from
-input to new pixels); the cards redraw four times a second. The readiness probe
+input to new pixels); the wall's tiles redraw four times a second. The readiness probe
 and `kubectl exec` run in the guest.
 
 Alpine's mirrors send no CORS headers, so pods and the kubectl VM fetch
@@ -113,5 +123,6 @@ Hosting elsewhere needs that rewrite plus the
 | `src/http-server.ts` | HTTP/1.1 and WebSocket on the kubectl VM's TCP connections |
 | `src/kubectl-vm.ts` | The Linux VM with kubectl, its install and kubeconfig |
 | `src/terminal.ts` | xterm.js on a bash pty in that VM |
-| `src/main.ts` | Node columns, pod cards, the desktop viewer |
+| `src/main.ts` | The node wall, the Deployment and events strip, the focus view, the terminal drawer |
+| `src/style.css` | The page's palette and layout |
 | `spike/` | The Node spike that first booted Xfce on unkernel's framebuffer |

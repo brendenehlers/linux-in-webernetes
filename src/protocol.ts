@@ -5,6 +5,8 @@
 
 export const DESKTOP_PORT = 6080;
 export const SCREEN = { width: 1280, height: 800 } as const;
+/** Each desktop pod's VM. */
+export const DESKTOP_VM = { memoryMiB: 512, cpus: 1 } as const;
 export const APK_MIRROR_PATH = "/apk-mirror";
 
 export type DesktopPhase = "booting" | "installing" | "starting" | "running" | "failed" | "stopping";

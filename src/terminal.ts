@@ -13,10 +13,18 @@ export interface Shell {
 /** xterm.js on a bash pty in the kubectl VM, respawned when it exits. */
 export function mountShell(el: HTMLElement, cluster: w8s.Cluster): Shell {
 	const term = new Terminal({
-		fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+		fontFamily: '"JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, Consolas, monospace',
 		fontSize: 13,
 		cursorBlink: true,
-		theme: { background: "#0a0f1d", foreground: "#e2e8f0", cursor: "#38bdf8" },
+		theme: {
+			background: "#0a0d12",
+			foreground: "#d6dde8",
+			cursor: "#22d3ee",
+			selectionBackground: "#22d3ee40",
+			black: "#11151d", red: "#f85149", green: "#3fb950", yellow: "#d29922",
+			blue: "#58a6ff", magenta: "#bc8cff", cyan: "#22d3ee", white: "#d6dde8",
+			brightBlack: "#5c6678",
+		},
 	});
 	const fit = new FitAddon();
 	term.loadAddon(fit);

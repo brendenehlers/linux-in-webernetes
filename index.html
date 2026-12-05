@@ -7,21 +7,59 @@
 		<link rel="stylesheet" href="/src/style.css" />
 	</head>
 	<body>
-		<header class="top">
-			<h1>linux-in-webernetes</h1>
-			<button id="remove" disabled>− desktop</button>
-			<button id="add" disabled>+ desktop</button>
-			<span id="cluster-status">starting…</span>
-		</header>
-		<main id="nodes"></main>
-		<section id="terminal"></section>
-		<div id="viewer" hidden>
-			<div class="viewer-bar">
-				<span id="viewer-title"></span>
-				<button id="viewer-close">close</button>
+		<header class="bar">
+			<div class="brand">
+				<span class="brand-mark" aria-hidden="true"></span>
+				<span class="brand-name">linux-in-webernetes</span>
+				<span class="chip mono" id="cluster-summary">starting…</span>
 			</div>
-			<canvas id="viewer-screen" width="1280" height="800"></canvas>
-		</div>
+			<div class="deploy" aria-label="Desktop deployment">
+				<span class="label">deployment</span>
+				<span class="mono">xfce</span>
+				<span class="state mono" id="deploy-ready" title="ready / desired replicas">–</span>
+				<div class="stepper" role="group" aria-label="Replicas">
+					<button id="remove" disabled aria-label="Remove a desktop">−</button>
+					<output id="deploy-replicas" class="mono" aria-live="polite">–</output>
+					<button id="add" disabled aria-label="Add a desktop">+</button>
+				</div>
+			</div>
+			<div class="events">
+				<button id="events-toggle" class="events-toggle" aria-expanded="false" aria-controls="events-panel">
+					<span class="label">events</span>
+					<span id="events-latest" class="events-latest">none yet</span>
+					<span id="events-count" class="count mono">0</span>
+				</button>
+				<div id="events-panel" class="events-panel" hidden>
+					<ol id="events-list"></ol>
+				</div>
+			</div>
+		</header>
+
+		<main id="main">
+			<div id="wall" class="wall"></div>
+			<section id="focus" class="focus" hidden aria-label="Desktop">
+				<div class="focus-bar">
+					<button id="focus-back">← wall</button>
+					<span id="focus-name" class="mono"></span>
+					<span id="focus-node" class="chip mono"></span>
+					<span id="focus-state" class="pill"></span>
+					<span class="hint" id="focus-hint">click the screen to type into it</span>
+				</div>
+				<div class="focus-stage">
+					<canvas id="focus-screen" width="1280" height="800" tabindex="0" aria-label="Desktop screen"></canvas>
+				</div>
+			</section>
+		</main>
+
+		<section id="drawer" class="drawer">
+			<button id="drawer-toggle" class="drawer-bar" aria-expanded="true" aria-controls="terminal">
+				<span class="chevron" aria-hidden="true">▾</span>
+				<span class="label">terminal</span>
+				<span class="mono dim">bash · kubectl</span>
+				<span class="hint">ctrl + `</span>
+			</button>
+			<div id="terminal"></div>
+		</section>
 		<script type="module" src="/src/main.ts"></script>
 	</body>
 </html>

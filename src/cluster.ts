@@ -31,7 +31,7 @@ export async function startCluster(): Promise<w8s.Cluster> {
 	return cluster;
 }
 
-const DESKTOPS = { name: "xfce", namespace: "default" } as const;
+export const DESKTOPS = { name: "xfce", namespace: "default" } as const;
 
 /** The Deployment that runs the desktops: each replica a desktop pod with its port and an in-guest readiness probe. */
 export async function createDesktops(cluster: w8s.Cluster, replicas: number): Promise<void> {

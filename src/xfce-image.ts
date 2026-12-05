@@ -2,6 +2,7 @@ import * as w8s from "@ngrok/webernetes";
 import { createKernel, dataDiskInfo, domButtonToLinux, domCodeToLinux, resetDataDisk, type WorkerKernel } from "unkernel";
 import {
 	DESKTOP_PORT,
+	DESKTOP_VM,
 	SCREEN,
 	type DesktopFrame,
 	type DesktopInput,
@@ -90,8 +91,8 @@ export class XfceImage extends w8s.BaseImage {
 			disks: [{ kind: "data", template: "bundled", backend: "opfs", name: disk }],
 			net: netSpec(),
 			display: { ...SCREEN },
-			memoryMiB: 512,
-			cpus: 1,
+			memoryMiB: DESKTOP_VM.memoryMiB,
+			cpus: DESKTOP_VM.cpus,
 		});
 		this.vm = vm;
 
