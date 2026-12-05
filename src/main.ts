@@ -1,7 +1,8 @@
 import type * as w8s from "@ngrok/webernetes";
 import { checkSupport } from "unkernel";
-import { DesktopClient, NAMESPACE, addDesktop, deleteDesktop, startCluster } from "./cluster.ts";
+import { DesktopClient, createDesktop, isDesktopImage, startCluster } from "./cluster.ts";
 import type { DesktopInput, DesktopStatus } from "./protocol.ts";
+import { mountShell, type Shell } from "./terminal.ts";
 
 const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 const statusEl = $<HTMLSpanElement>("#cluster-status");
@@ -9,8 +10,9 @@ const addButton = $<HTMLButtonElement>("#add");
 const nodesEl = $<HTMLElement>("#nodes");
 
 interface DesktopView {
-	client: DesktopClient;
+	name: string;
 	card: HTMLElement;
+	client: DesktopClient | undefined;
 	seq: number;
 	status: DesktopStatus | undefined;
 	busy: boolean;
@@ -19,111 +21,89 @@ interface DesktopView {
 
 const views = new Map<string, DesktopView>();
 let viewing: DesktopView | undefined;
-let nextIndex = 1;
+let shell: Shell | undefined;
 
 async function main(): Promise<void> {
 	const support = await checkSupport();
 	if (!crossOriginIsolated || !support.ok) {
-		statusEl.textContent = `this browser can't run it: ${[
-			...(crossOriginIsolated ? [] : ["page is not cross-origin isolated"]),
-			...support.problems,
-		].join("; ")}`;
+		statusEl.textContent = [...(crossOriginIsolated ? [] : ["page is not cross-origin isolated"]), ...support.problems].join("; ");
 		return;
 	}
 	const cluster = await startCluster();
-	for (const node of ["node-1", "node-2", "node-3"]) nodeColumn(node);
-	statusEl.textContent = "cluster up: 3 nodes";
-	await cluster.informer("pods", (type, pod) => onPod(cluster, type, pod), { namespace: NAMESPACE }).start();
+	for (const node of ["pending", "node-1", "node-2", "node-3"]) nodeColumn(node);
+	statusEl.textContent = "";
+	shell = mountShell($("#terminal"), cluster);
+	await cluster.informer("pods", (type, pod) => onPod(cluster, type, pod)).start();
 
 	addButton.disabled = false;
-	addButton.onclick = () => void spawn(cluster);
-	const initial = Number(new URLSearchParams(location.search).get("desktops") ?? 2);
-	for (let i = 0; i < initial; i++) await spawn(cluster);
+	addButton.onclick = () => void addDesktop(cluster);
+	const initial = Number(new URLSearchParams(location.search).get("desktops") ?? 1);
+	for (let i = 0; i < initial; i++) await addDesktop(cluster);
 
-	setInterval(() => tick(), 100);
+	setInterval(tick, 100);
 	wireViewer();
 }
 
-async function spawn(cluster: w8s.Cluster): Promise<void> {
-	const ref = await addDesktop(cluster, nextIndex++);
-	const view: DesktopView = {
-		client: new DesktopClient(cluster, ref),
-		card: podCard(cluster, ref.name),
-		seq: -1,
-		status: undefined,
-		busy: false,
-		lastPoll: 0,
-	};
-	views.set(ref.name, view);
-	nodeColumn("pending").append(view.card);
+async function addDesktop(cluster: w8s.Cluster): Promise<void> {
+	const taken = new Set([...views.values()].map((v) => v.name));
+	let n = 1;
+	while (taken.has(`xfce-${n}`)) n++;
+	await createDesktop(cluster, `xfce-${n}`);
 }
 
 function onPod(cluster: w8s.Cluster, type: string, pod: w8s.V1Pod): void {
-	const name = pod.metadata?.name;
-	if (!name || !pod.metadata?.labels?.desktop) return;
-	const view = views.get(name);
-	if (!view) return;
+	const uid = pod.metadata?.uid;
+	if (!uid || !isDesktopImage(pod.spec?.containers[0]?.image)) return;
+	let view = views.get(uid);
 	if (type === "delete") {
+		if (!view) return;
 		view.card.remove();
-		views.delete(name);
+		views.delete(uid);
 		if (viewing === view) closeViewer();
 		return;
 	}
+	if (!view) {
+		const name = pod.metadata?.namespace === "default" ? pod.metadata.name! : `${pod.metadata?.namespace}/${pod.metadata?.name}`;
+		view = { name, card: podCard(cluster, pod), client: undefined, seq: -1, status: undefined, busy: false, lastPoll: 0 };
+		views.set(uid, view);
+	}
+	if (!view.client && pod.status?.podIP) view.client = new DesktopClient(cluster, pod.status.podIP);
+
 	const column = nodeColumn(pod.spec?.nodeName ?? "pending");
 	if (view.card.parentElement !== column) column.append(view.card);
-
 	const container = pod.status?.containerStatuses?.[0];
 	const ready = container?.ready === true;
-	const phase = pod.metadata.deletionTimestamp ? "Terminating" : pod.status?.phase ?? "Pending";
+	const phase = pod.metadata?.deletionTimestamp ? "Terminating" : pod.status?.phase ?? "Pending";
 	setBadge(view.card, ".phase", phase, phase === "Running" ? "ok" : phase === "Terminating" ? "bad" : "warn");
 	setBadge(view.card, ".ready", ready ? "Ready" : "NotReady", ready ? "ok" : "muted");
 	const restarts = container?.restartCount ?? 0;
-	setBadge(view.card, ".restarts", `restarts ${restarts}`, restarts ? "warn" : "muted");
-	$<HTMLElement>(".ip", view.card).textContent = pod.status?.podIP ?? "";
-	void cluster;
+	setBadge(view.card, ".restarts", restarts ? `${restarts} restarts` : "", "warn");
 }
 
 function nodeColumn(node: string): HTMLElement {
-	let col = nodesEl.querySelector<HTMLElement>(`.node[data-node="${node}"] .pods`);
-	if (col) return col;
+	const existing = nodesEl.querySelector<HTMLElement>(`.node[data-node="${node}"] .pods`);
+	if (existing) return existing;
 	const section = document.createElement("section");
 	section.className = "node";
 	section.dataset.node = node;
 	section.innerHTML = `<h2>${node === "pending" ? "unscheduled" : node}</h2><div class="pods"></div>`;
-	if (node === "pending") nodesEl.prepend(section);
-	else nodesEl.append(section);
-	col = $<HTMLElement>(".pods", section);
-	return col;
+	nodesEl.append(section);
+	return $<HTMLElement>(".pods", section);
 }
 
-function podCard(cluster: w8s.Cluster, name: string): HTMLElement {
+function podCard(cluster: w8s.Cluster, pod: w8s.V1Pod): HTMLElement {
+	const name = pod.metadata!.name!;
+	const namespace = pod.metadata!.namespace ?? "default";
 	const card = document.createElement("article");
 	card.className = "pod";
 	card.innerHTML = `
-		<div class="pod-head"><b></b><span class="badge phase"></span><span class="badge ready"></span><span class="badge restarts"></span></div>
-		<div class="screen"><div class="placeholder">waiting for the pod…</div></div>
-		<p class="detail"><span class="ip"></span> <span class="text"></span></p>
-		<form class="exec"><input spellcheck="false" /><pre></pre></form>
-		<div class="pod-foot"><button class="open">open desktop</button><button class="delete">delete pod</button></div>`;
+		<div class="pod-head"><b></b><span class="badge phase"></span><span class="badge ready"></span><span class="badge restarts"></span><button class="delete" title="delete pod">×</button></div>
+		<div class="screen"><div class="placeholder"></div></div>`;
 	$<HTMLElement>("b", card).textContent = name;
-	const input = $<HTMLInputElement>(".exec input", card);
-	input.placeholder = `kubectl exec ${name} -- uname -a`;
-	const out = $<HTMLPreElement>(".exec pre", card);
-	$<HTMLFormElement>(".exec", card).onsubmit = async (e) => {
-		e.preventDefault();
-		const argv = input.value.trim().split(/\s+/).filter(Boolean);
-		if (!argv.length) return;
-		out.textContent = `$ ${argv.join(" ")}\n…`;
-		const r = await cluster.exec(NAMESPACE, name, "desktop", argv).catch((err: unknown) => ({
-			exitCode: -1, stdout: "", stderr: String(err),
-		}));
-		out.textContent = `$ ${argv.join(" ")}\n${r.stdout}${r.stderr}${r.exitCode ? `(exit ${r.exitCode})` : ""}`;
-	};
-	$<HTMLButtonElement>(".open", card).onclick = () => openViewer(name);
-	$<HTMLElement>(".screen", card).onclick = () => openViewer(name);
+	$<HTMLElement>(".screen", card).onclick = () => openViewer(pod.metadata!.uid!);
 	$<HTMLButtonElement>(".delete", card).onclick = async (e) => {
 		(e.currentTarget as HTMLButtonElement).disabled = true;
-		await deleteDesktop(cluster, name);
+		await cluster.api.corev1.deleteNamespacedPod({ name, namespace }).catch(() => {});
 	};
 	return card;
 }
@@ -138,22 +118,21 @@ function tick(): void {
 	const now = performance.now();
 	for (const view of views.values()) {
 		const interval = view === viewing ? 100 : view.status?.phase === "running" ? 700 : 1000;
-		if (view.busy || now - view.lastPoll < interval) continue;
+		if (!view.client || view.busy || now - view.lastPoll < interval) continue;
 		view.busy = true;
 		view.lastPoll = now;
-		void poll(view).finally(() => (view.busy = false));
+		void poll(view, view.client).finally(() => (view.busy = false));
 	}
 }
 
-async function poll(view: DesktopView): Promise<void> {
+async function poll(view: DesktopView, client: DesktopClient): Promise<void> {
 	if (view.status?.phase !== "running" || view.seq < 0) {
-		view.status = await view.client.status();
-		$<HTMLElement>(".text", view.card).textContent = view.status
-			? `${view.status.phase}: ${view.status.detail}`
-			: "not reachable through its service yet";
+		view.status = await client.status();
+		const placeholder = view.card.querySelector<HTMLElement>(".placeholder");
+		if (placeholder) placeholder.textContent = view.status ? view.status.detail : "";
 	}
 	if (view.status?.phase !== "running") return;
-	const frame = await view.client.frame(view.seq);
+	const frame = await client.frame(view.seq);
 	if (!frame) return;
 	view.seq = frame.seq;
 	const src = `data:image/jpeg;base64,${frame.jpeg}`;
@@ -174,18 +153,18 @@ let queue: DesktopInput[] = [];
 let pendingMove: DesktopInput | undefined;
 let sending = false;
 
-function openViewer(name: string): void {
-	const view = views.get(name);
-	if (!view) return;
+function openViewer(uid: string): void {
+	const view = views.get(uid);
+	if (!view?.client) return;
 	viewing = view;
-	$<HTMLElement>("#viewer-title").textContent = `${name} via NodePort ${view.client.ref.nodePort}`;
-	viewerScreen.src = $<HTMLImageElement>(".screen img", view.card)?.src ?? "";
+	$<HTMLElement>("#viewer-title").textContent = view.name;
+	viewerScreen.src = view.card.querySelector<HTMLImageElement>(".screen img")?.src ?? "";
 	viewer.hidden = false;
-	viewerScreen.focus();
+	shell?.blur();
 }
 
 function closeViewer(): void {
-	if (viewing) void viewing.client.input([{ t: "release" }]);
+	void viewing?.client?.input([{ t: "release" }]);
 	viewing = undefined;
 	viewer.hidden = true;
 	queue = [];
@@ -202,7 +181,8 @@ function send(ev: DesktopInput): void {
 }
 
 async function flush(): Promise<void> {
-	if (sending || !viewing) return;
+	const client = viewing?.client;
+	if (sending || !client) return;
 	if (pendingMove) {
 		queue.push(pendingMove);
 		pendingMove = undefined;
@@ -211,7 +191,7 @@ async function flush(): Promise<void> {
 	const batch = queue;
 	queue = [];
 	sending = true;
-	await viewing.client.input(batch);
+	await client.input(batch);
 	sending = false;
 	void flush();
 }
@@ -229,7 +209,6 @@ function wireViewer(): void {
 	});
 	viewerScreen.addEventListener("pointerdown", (e) => {
 		e.preventDefault();
-		viewerScreen.focus();
 		send({ t: "move", ...pointer(e) });
 		send({ t: "button", button: e.button, down: true });
 	});
@@ -240,12 +219,13 @@ function wireViewer(): void {
 		send({ t: "wheel", clicks: e.deltaY < 0 ? 1 : -1 });
 	}, { passive: false });
 	const key = (down: boolean) => (e: KeyboardEvent) => {
-		if (!viewing || e.target instanceof HTMLInputElement) return;
+		if (!viewing) return;
 		e.preventDefault();
+		e.stopPropagation();
 		send({ t: "key", code: e.code, down });
 	};
-	window.addEventListener("keydown", key(true));
-	window.addEventListener("keyup", key(false));
+	window.addEventListener("keydown", key(true), true);
+	window.addEventListener("keyup", key(false), true);
 	window.addEventListener("blur", () => viewing && send({ t: "release" }));
 }
 

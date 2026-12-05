@@ -9,20 +9,17 @@
 	<body>
 		<header class="top">
 			<h1>linux-in-webernetes</h1>
-			<p class="tagline">Kubernetes in your browser, scheduling Linux kernels in your browser, running Xfce in your browser.</p>
-			<div class="actions">
-				<button id="add" disabled>+ desktop pod</button>
-				<span id="cluster-status">starting cluster…</span>
-			</div>
+			<button id="add" disabled>+ desktop</button>
+			<span id="cluster-status">starting…</span>
 		</header>
 		<main id="nodes"></main>
+		<section id="terminal"></section>
 		<div id="viewer" hidden>
 			<div class="viewer-bar">
 				<span id="viewer-title"></span>
-				<span class="hint">keys go to the desktop while this is open</span>
 				<button id="viewer-close">close</button>
 			</div>
-			<img id="viewer-screen" alt="" draggable="false" tabindex="0" />
+			<img id="viewer-screen" alt="" draggable="false" />
 		</div>
 		<script type="module" src="/src/main.ts"></script>
 	</body>
