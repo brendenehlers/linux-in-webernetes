@@ -9,11 +9,8 @@ import {
 	type DesktopPhase,
 	type DesktopStatus,
 } from "./protocol.ts";
+import { DESKTOP_PACKAGES } from "./packages.ts";
 
-const PACKAGES = [
-	"xorg-server", "xf86-video-fbdev", "xf86-input-evdev",
-	"xfce4", "xfce4-terminal", "font-dejavu", "dbus", "dbus-x11", "adwaita-icon-theme",
-];
 
 const SETUP = `set -e
 sed -i 's#https://#http://#' /etc/apk/repositories
@@ -22,7 +19,7 @@ if apk info -e xfce4-session xorg-server >/dev/null 2>&1; then
 	echo "xfce already on this pod's disk"
 else
 	echo "installing xorg and xfce onto this pod's disk"
-	apk add --no-progress ${PACKAGES.join(" ")}
+	apk add --no-progress ${DESKTOP_PACKAGES.join(" ")}
 fi`;
 
 const FRAME_INTERVAL_MS = 100;
@@ -92,8 +89,11 @@ export class XfceImage extends w8s.BaseImage {
 			net: {
 				kind: "net",
 				backend: {
+					// The guest reaches nothing but the page's own server: apk's plain HTTP
+					// to Alpine's CDN is answered from the mirror under public/, and any
+					// other connection goes to a Wisp path this server does not serve.
 					kind: "wisp",
-					servers: "wss://no-wisp.invalid/",
+					servers: `${origin.replace(/^http/, "ws")}/no-wisp/`,
 					routes: { "dl-cdn.alpinelinux.org": `${origin}${APK_MIRROR_PATH}` },
 				},
 			},
