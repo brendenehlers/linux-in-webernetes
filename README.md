@@ -50,7 +50,10 @@ kubectl logs deploy/ngrok | grep -o 'url=.*'
 ```
 
 webernetes has no Secrets, so the token sits in the ngrok pod's spec, where
-`kubectl get pod -o yaml` shows it.
+`kubectl get pod -o yaml` shows it. The agent's Traffic Policy answers
+`/ipmeta` at ngrok's edge with what ngrok knows about the visitor's IP (its
+network, blocklist categories and location) as a page, and `/ipmeta.json`
+as JSON; every other path reaches nginx.
 
 ## Xfce desktops
 

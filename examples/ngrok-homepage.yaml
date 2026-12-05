@@ -2,6 +2,9 @@
 #
 #   envsubst '$NGROK_ACCESS_TOKEN' < /examples/ngrok-homepage.yaml | kubectl apply -f -
 #   kubectl logs deploy/ngrok | grep -o 'url=.*'
+#
+# The URL's /ipmeta shows what ngrok knows about your IP; /ipmeta.json is the same as JSON.
+# Only $NGROK_ACCESS_TOKEN is substituted, so the policy's ${...} expressions pass through.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -34,6 +37,7 @@ spec:
                   main { max-width: 36rem; padding: 2rem; }
                   h1 { color: #22d3ee; font-size: 2rem; margin: 0 0 1rem; }
                   code { color: #3fb950; }
+                  a { color: #22d3ee; }
                 </style>
               </head>
               <body>
@@ -41,6 +45,7 @@ spec:
                   <h1>Hello from a browser tab</h1>
                   <p>This page is served by <code>nginx:alpine</code>, running as a real container in a Linux VM inside a Kubernetes cluster that lives in someone's browser tab.</p>
                   <p>You reached it through an ngrok tunnel whose agent runs in another pod of the same cluster.</p>
+                  <p><a href="/ipmeta">See what ngrok knows about your IP</a></p>
                 </main>
               </body>
               </html>
@@ -72,7 +77,110 @@ spec:
       containers:
         - name: ngrok
           image: ngrok/ngrok:latest
-          args: ["http", "http://homepage:80", "--log", "stdout"]
+          # A Traffic Policy answers /ipmeta (a page) and /ipmeta.json at ngrok's
+          # edge with what ngrok knows about the visitor's IP; every other path
+          # goes to the homepage.
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              cat > /var/lib/ngrok/policy.yml <<'EOF'
+              on_http_request:
+                - expressions:
+                    - req.url.path == "/ipmeta.json"
+                  actions:
+                    - type: custom-response
+                      config:
+                        headers:
+                          content-type: application/json
+                        body: >-
+                          ${json.encode({
+                            "ip": conn.client_ip,
+                            "port": conn.client_port,
+                            "ngrok_region": conn.server_region,
+                            "as": {"number": conn.client_ip.as.number, "organization": conn.client_ip.as.organization},
+                            "categories": conn.client_ip.categories,
+                            "is_on_blocklist": conn.client_ip.is_on_blocklist,
+                            "is_tor_node": conn.client_ip.is_tor_node,
+                            "location": {
+                              "city": conn.client_ip.geo.location.city,
+                              "subdivision": conn.client_ip.geo.location.subdivision,
+                              "postal_code": conn.client_ip.geo.location.postal_code,
+                              "country": conn.client_ip.geo.location.country,
+                              "country_code": conn.client_ip.geo.location.country_code,
+                              "continent": conn.client_ip.geo.location.continent,
+                              "timezone": conn.client_ip.geo.location.timezone,
+                              "latitude": conn.client_ip.geo.location.latitude,
+                              "longitude": conn.client_ip.geo.location.longitude,
+                              "radius_km": conn.client_ip.geo.location.radius,
+                              "is_eu": conn.client_ip.geo.location.is_eu
+                            },
+                            "registered_location": {
+                              "country": conn.client_ip.geo.registered_location.country,
+                              "country_code": conn.client_ip.geo.registered_location.country_code,
+                              "continent": conn.client_ip.geo.registered_location.continent
+                            }
+                          })}
+                - expressions:
+                    - req.url.path == "/ipmeta"
+                  actions:
+                    - type: custom-response
+                      config:
+                        headers:
+                          content-type: text/html; charset=utf-8
+                        body: |
+                          <!doctype html>
+                          <html lang="en">
+                          <head>
+                            <meta charset="utf-8">
+                            <meta name="viewport" content="width=device-width, initial-scale=1">
+                            <title>Your IP, as ngrok sees it</title>
+                            <style>
+                              body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0a0d12; color: #d6dde8; font: 15px/1.5 system-ui, sans-serif; }
+                              main { width: min(36rem, 100% - 2rem); padding: 2rem 0; }
+                              h1 { color: #22d3ee; font-size: 1.6rem; margin: 0 0 0.25rem; }
+                              h2 { color: #8b98ab; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; margin: 1.75rem 0 0.5rem; }
+                              p { color: #8b98ab; margin: 0; }
+                              dl { display: grid; grid-template-columns: 11rem 1fr; gap: 0.4rem 1rem; margin: 0; padding: 0.9rem 1rem; background: #11151d; border: 1px solid #1f2733; border-radius: 8px; }
+                              dt { color: #8b98ab; }
+                              dd { margin: 0; font-family: ui-monospace, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+                              a { color: #22d3ee; }
+                            </style>
+                          </head>
+                          <body>
+                            <main>
+                              <h1>${conn.client_ip}</h1>
+                              <p>What ngrok's edge knows about the address this request came from. Raw data: <a href="/ipmeta.json">/ipmeta.json</a></p>
+                              <h2>Network</h2>
+                              <dl>
+                                <dt>Address</dt><dd>${conn.client_ip}:${string(conn.client_port)}</dd>
+                                <dt>Autonomous system</dt><dd>AS${conn.client_ip.as.number}</dd>
+                                <dt>Organization</dt><dd>${conn.client_ip.as.organization}</dd>
+                                <dt>Categories</dt><dd>${json.encode(conn.client_ip.categories)}</dd>
+                                <dt>On a blocklist</dt><dd>${conn.client_ip.is_on_blocklist ? "yes" : "no"}</dd>
+                                <dt>Tor exit node</dt><dd>${conn.client_ip.is_tor_node ? "yes" : "no"}</dd>
+                                <dt>ngrok region</dt><dd>${conn.server_region}</dd>
+                              </dl>
+                              <h2>Where the address is</h2>
+                              <dl>
+                                <dt>City</dt><dd>${conn.client_ip.geo.location.city}</dd>
+                                <dt>Region</dt><dd>${conn.client_ip.geo.location.subdivision}</dd>
+                                <dt>Postal code</dt><dd>${conn.client_ip.geo.location.postal_code}</dd>
+                                <dt>Country</dt><dd>${conn.client_ip.geo.location.country} (${conn.client_ip.geo.location.country_code})</dd>
+                                <dt>Continent</dt><dd>${conn.client_ip.geo.location.continent}</dd>
+                                <dt>Time zone</dt><dd>${conn.client_ip.geo.location.timezone}</dd>
+                                <dt>Coordinates</dt><dd>${conn.client_ip.geo.location.latitude}, ${conn.client_ip.geo.location.longitude} (within ${conn.client_ip.geo.location.radius} km)</dd>
+                                <dt>In the EU</dt><dd>${conn.client_ip.geo.location.is_eu ? "yes" : "no"}</dd>
+                              </dl>
+                              <h2>Where it is registered</h2>
+                              <dl>
+                                <dt>Country</dt><dd>${conn.client_ip.geo.registered_location.country} (${conn.client_ip.geo.registered_location.country_code})</dd>
+                                <dt>Continent</dt><dd>${conn.client_ip.geo.registered_location.continent}</dd>
+                              </dl>
+                            </main>
+                          </body>
+                          </html>
+              EOF
+              exec ngrok http http://homepage:80 --log stdout --traffic-policy-file /var/lib/ngrok/policy.yml
           env:
             - name: NGROK_AUTHTOKEN
               value: "$NGROK_ACCESS_TOKEN"
