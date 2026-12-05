@@ -12,23 +12,27 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173. `?desktops=N` sets how many desktop pods start
-(default 1). The first desktop in a browser builds a disk image with Xfce
-installed, about 65 seconds; every later pod starts its session in about 6
-to 14 seconds (more when several start at once). The desktop takes another
-30 to 60 seconds to paint. Needs JSPI: Chrome or Edge
-137+, Firefox 153+, Safari 27+.
+Open http://localhost:5173. The desktops are the replicas of the Deployment
+`xfce`; `?desktops=N` sets how many it starts with (default 1), and the
+`− desktop` and `+ desktop` buttons scale it. A card's `×` deletes that pod,
+and the Deployment replaces it with a fresh desktop. The first desktop in a
+browser builds a disk image with Xfce installed, about 65 seconds; every later
+pod starts its session in about 6 to 14 seconds (more when several start at
+once). The desktop takes another minute or two to paint: all of Xfce's startup
+runs on the guest's one emulated CPU. Needs JSPI: Chrome or Edge 137+,
+Firefox 153+, Safari 27+.
 
 The terminal at the bottom is bash in a separate Linux VM with Alpine's
 kubectl (`k` works too, with completion), pointed at the cluster:
 
 ```sh
-kubectl get pods -A -o wide
-kubectl run xfce-2 --image=unkernel/xfce:4.20
-kubectl exec xfce-1 -- sh -c 'uname -a; free -m'
+kubectl get deploy,rs,pods -o wide
+kubectl scale deployment xfce --replicas=3
+kubectl exec deploy/xfce -- sh -c 'uname -a; free -m'
+kubectl logs deploy/xfce
+kubectl run lone-desktop --image=unkernel/xfce:4.20
 kubectl create deployment web --image=busybox --replicas=2 -- sleep 3600
 kubectl get all -w
-kubectl delete pod xfce-2
 ```
 
 ## How kubectl reaches the cluster
@@ -102,7 +106,7 @@ Hosting elsewhere needs that rewrite plus the
 | `src/xfce-disk.ts` | Building and keeping the disk image with Xfce installed |
 | `src/protocol.ts` | The HTTP contract between a desktop pod and the cluster |
 | `src/screens.ts` | The page's direct line to each running desktop's pixels and input |
-| `src/cluster.ts` | Cluster start, pod manifests, the desktop client |
+| `src/cluster.ts` | Cluster start, the desktop Deployment and its scaling, the desktop client |
 | `src/apiserver.ts` | The Kubernetes REST API over the webernetes client |
 | `src/container-logs.ts` | Reading a container's output out of webernetes |
 | `src/protobuf.ts`, `src/proto/` | Decoding kubectl's protobuf request bodies |

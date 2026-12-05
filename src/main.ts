@@ -1,6 +1,6 @@
 import type * as w8s from "@ngrok/webernetes";
 import { checkSupport } from "unkernel";
-import { DesktopClient, createDesktop, isDesktopImage, startCluster } from "./cluster.ts";
+import { DesktopClient, createDesktops, isDesktopImage, scaleDesktops, startCluster } from "./cluster.ts";
 import type { DesktopInput, DesktopStatus } from "./protocol.ts";
 import { screens, type DesktopScreen } from "./screens.ts";
 import { mountShell, type Shell } from "./terminal.ts";
@@ -11,6 +11,7 @@ const THUMBNAIL_INTERVAL_MS = 250;
 const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 const statusEl = $<HTMLSpanElement>("#cluster-status");
 const addButton = $<HTMLButtonElement>("#add");
+const removeButton = $<HTMLButtonElement>("#remove");
 const nodesEl = $<HTMLElement>("#nodes");
 
 interface DesktopView {
@@ -44,20 +45,18 @@ async function main(): Promise<void> {
 	shell = mountShell($("#terminal"), cluster);
 	await cluster.informer("pods", (type, pod) => onPod(cluster, type, pod)).start();
 
-	addButton.disabled = false;
-	addButton.onclick = () => void addDesktop(cluster);
-	const initial = Number(new URLSearchParams(location.search).get("desktops") ?? 1);
-	for (let i = 0; i < initial; i++) await addDesktop(cluster);
+	await createDesktops(cluster, Number(new URLSearchParams(location.search).get("desktops") ?? 1));
+	// One scale at a time: each reads the replicas the last one wrote.
+	let scaling = Promise.resolve();
+	const scaleBy = (delta: number) => () => {
+		scaling = scaling.then(() => scaleDesktops(cluster, delta)).catch((err: unknown) => console.warn("scale failed", err));
+	};
+	addButton.onclick = scaleBy(1);
+	removeButton.onclick = scaleBy(-1);
+	addButton.disabled = removeButton.disabled = false;
 
 	requestAnimationFrame(render);
 	wireViewer();
-}
-
-async function addDesktop(cluster: w8s.Cluster): Promise<void> {
-	const taken = new Set([...views.values()].map((v) => v.name));
-	let n = 1;
-	while (taken.has(`xfce-${n}`)) n++;
-	await createDesktop(cluster, `xfce-${n}`);
 }
 
 function onPod(cluster: w8s.Cluster, type: string, pod: w8s.V1Pod): void {
@@ -109,7 +108,7 @@ function podCard(cluster: w8s.Cluster, pod: w8s.V1Pod): HTMLElement {
 	const card = document.createElement("article");
 	card.className = "pod";
 	card.innerHTML = `
-		<div class="pod-head"><b></b><span class="badge phase"></span><span class="badge ready"></span><span class="badge restarts"></span><button class="delete" title="delete pod">×</button></div>
+		<div class="pod-head"><b></b><span class="badge phase"></span><span class="badge ready"></span><span class="badge restarts"></span><button class="delete" title="delete pod (its controller replaces it)">×</button></div>
 		<div class="screen"><div class="placeholder"></div></div>`;
 	$<HTMLElement>("b", card).textContent = name;
 	$<HTMLElement>(".screen", card).onclick = () => openViewer(pod.metadata!.uid!);

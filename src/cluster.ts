@@ -31,30 +31,47 @@ export async function startCluster(): Promise<w8s.Cluster> {
 	return cluster;
 }
 
-/** A bare desktop Pod with its port and an in-guest readiness probe. */
-export async function createDesktop(cluster: w8s.Cluster, name: string): Promise<void> {
+const DESKTOPS = { name: "xfce", namespace: "default" } as const;
+
+/** The Deployment that runs the desktops: each replica a desktop pod with its port and an in-guest readiness probe. */
+export async function createDesktops(cluster: w8s.Cluster, replicas: number): Promise<void> {
+	const labels = { app: DESKTOPS.name };
 	await cluster.apply([
 		{
-			apiVersion: "v1",
-			kind: "Pod",
-			metadata: { name, labels: { run: name } },
+			apiVersion: "apps/v1",
+			kind: "Deployment",
+			metadata: { name: DESKTOPS.name, namespace: DESKTOPS.namespace, labels },
 			spec: {
-				containers: [
-					{
-						name: "desktop",
-						image: DESKTOP_IMAGE,
-						ports: [{ name: "desktop", containerPort: DESKTOP_PORT }],
-						readinessProbe: {
-							exec: { command: ["pgrep", "xfdesktop"] },
-							initialDelaySeconds: 5,
-							periodSeconds: 5,
-							timeoutSeconds: 5,
-						},
+				replicas,
+				selector: { matchLabels: labels },
+				template: {
+					metadata: { labels },
+					spec: {
+						containers: [
+							{
+								name: "desktop",
+								image: DESKTOP_IMAGE,
+								ports: [{ name: "desktop", containerPort: DESKTOP_PORT }],
+								readinessProbe: {
+									exec: { command: ["pgrep", "xfdesktop"] },
+									initialDelaySeconds: 5,
+									periodSeconds: 5,
+									timeoutSeconds: 5,
+								},
+							},
+						],
 					},
-				],
+				},
 			},
 		},
 	]);
+}
+
+/** Changes the desktop Deployment's replicas by `delta`, never below zero. */
+export async function scaleDesktops(cluster: w8s.Cluster, delta: number): Promise<void> {
+	const scale = await cluster.api.appsv1.readNamespacedDeploymentScale(DESKTOPS);
+	const replicas = Math.max(0, (scale.spec?.replicas ?? 0) + delta);
+	await cluster.api.appsv1.replaceNamespacedDeploymentScale({ ...DESKTOPS, body: { ...scale, spec: { replicas } } });
 }
 
 /** Talks to one desktop pod over the pod network, from node-1. */
