@@ -38,7 +38,8 @@ Open http://localhost:5173. `?desktops=N` sets how many pods start (default
 then the desktop takes another 30 to 60 seconds to paint.
 
 It needs a browser with JSPI (Chrome or Edge 137+, Firefox 153+, Safari 27+)
-and about 600 MB of memory per desktop.
+and memory to spare: each guest gets 512 MiB, of which a running Xfce used
+about 200 MiB in the spike.
 
 ## Why the dev server proxies Alpine
 
