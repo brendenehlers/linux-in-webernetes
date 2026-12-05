@@ -8,7 +8,6 @@ import { mountShell, type Shell } from "./terminal.ts";
 const STATUS_INTERVAL_MS = 1000;
 const THUMBNAIL_INTERVAL_MS = 250;
 const MAX_EVENTS = 40;
-const MAX_REPLICA_DOTS = 12;
 const UNSCHEDULED = "";
 
 const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
@@ -210,7 +209,10 @@ function desktopTile(cluster: w8s.Cluster, view: DesktopView): HTMLElement {
 	screen.onclick = () => openFocus(view);
 
 	const foot = el("div", "tile-foot");
-	const name = el("span", "tile-name mono", view.name.slice(view.name.lastIndexOf("-") + 1));
+	// The prefix gives way first on a narrow tile, so the suffix that tells replicas apart stays.
+	const cut = view.name.lastIndexOf("-") + 1;
+	const name = el("span", "tile-name mono");
+	name.append(el("span", "", view.name.slice(0, cut)), el("span", "", view.name.slice(cut)));
 	const del = el("button", "delete");
 	del.setAttribute("aria-label", `Delete ${view.name}`);
 	del.title = "Delete pod (the deployment replaces it)";
@@ -398,14 +400,7 @@ function wireFocus(): void {
 function onDeployment(type: string, d: w8s.V1Deployment): void {
 	if (d.metadata?.name !== DESKTOPS.name || d.metadata?.namespace !== DESKTOPS.namespace) return;
 	const desired = type === "delete" ? 0 : d.spec?.replicas ?? 0;
-	const ready = type === "delete" ? 0 : d.status?.readyReplicas ?? 0;
 	$<HTMLOutputElement>("#deploy-replicas").textContent = String(desired);
-	const dots = $<HTMLElement>("#deploy-ready");
-	dots.setAttribute("aria-label", `${ready} of ${desired} ready`);
-	dots.title = `${ready}/${desired} ready`;
-	dots.replaceChildren(...(desired > MAX_REPLICA_DOTS
-		? [el("span", `mono tone-${ready === desired ? "ok" : "warn"}`, `${ready}/${desired}`)]
-		: Array.from({ length: desired }, (_, i) => el("span", i < ready ? "replica ready" : "replica"))));
 }
 
 const eventTime = (e: w8s.CoreV1Event) => {

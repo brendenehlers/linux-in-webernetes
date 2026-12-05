@@ -14,8 +14,7 @@ npm run dev
 
 Open http://localhost:5173. The desktops are the replicas of the Deployment
 `xfce`; `?desktops=N` sets how many it starts with (default 1), and the
-`−` and `+` stepper in the header scales it. The dots beside it are its
-replicas, filled once ready.
+`−` and `+` stepper in the header scales it.
 
 The page is a wall of nodes. Each node panel shows its Ready state, a live
 thumbnail of every desktop scheduled on it, and a chip for any other pod (from
