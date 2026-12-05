@@ -7,6 +7,7 @@ import { APK_MIRROR_PATH } from "./protocol.ts";
 /** Where kubectl finds the API server: answered in the page by apiserver.ts. */
 const API_HOST = "kubernetes";
 const API_ADDRESS = "10.96.0.1";
+/** Written by root at boot; each shell copies it to its user's ~/.kube/config, which kubectl config can then change. */
 const KUBECONFIG = "/etc/kubernetes/admin.conf";
 const RCFILE = "/etc/kubectl.bashrc";
 
@@ -40,6 +41,7 @@ users:
 EOF
 chmod 644 ${KUBECONFIG}
 cat > ${RCFILE} <<'EOF'
+mkdir -p ~/.kube && cp ${KUBECONFIG} ~/.kube/config
 . /usr/share/bash-completion/bash_completion 2>/dev/null
 . <(kubectl completion bash)
 alias k=kubectl
@@ -80,5 +82,5 @@ export async function startKubectlVm(cluster: w8s.Cluster, log: (text: string) =
 }
 
 export function spawnShell(vm: KubectlVm, cols: number, rows: number): Promise<Pty> {
-	return vm.spawn("bash", ["--rcfile", RCFILE, "-i"], { cols, rows, env: { KUBECONFIG } });
+	return vm.spawn("bash", ["--rcfile", RCFILE, "-i"], { cols, rows });
 }
