@@ -1,6 +1,7 @@
 import * as w8s from "@ngrok/webernetes";
 import type { HttpReply, HttpRequest, WebSocketPeer } from "./http-server.ts";
 import { containerOutput } from "./container-logs.ts";
+import { PATCH_TYPES, PatchError, type PatchType } from "./patch.ts";
 import { decodeProtobuf, isProtobuf } from "./protobuf.ts";
 
 type Obj = { metadata?: w8s.V1ObjectMeta; kind?: string; apiVersion?: string };
@@ -143,6 +144,9 @@ export function apiServer(cluster: w8s.Cluster): (req: HttpRequest) => Promise<H
 async function route(cluster: w8s.Cluster, req: HttpRequest): Promise<HttpReply> {
 	const path = req.url.pathname.replace(/\/+$/, "");
 	if (path === "/version") return json(200, { major: "1", minor: "37", gitVersion: "v1.37.0-webernetes", platform: "browser/wasm" });
+	if (path === "/healthz" || path === "/readyz" || path === "/livez") return { kind: "body", status: 200, contentType: "text/plain", body: "ok" };
+	const review = REVIEWS[path];
+	if (review && req.method === "POST") return json(201, review);
 	if (path === "/api") return json(200, { kind: "APIVersions", versions: ["v1"], serverAddressByClientCIDRs: [] });
 	if (path === "/apis") {
 		return json(200, {
@@ -173,6 +177,30 @@ async function route(cluster: w8s.Cluster, req: HttpRequest): Promise<HttpReply>
 	if (req.method === "GET" && truthy(req.url.searchParams.get("watch"))) return watch(cluster, req, target);
 	return await call(cluster, req, target);
 }
+
+/**
+ * `kubectl auth can-i` and `auth whoami`, whatever they ask (kubectl sends
+ * them as protobuf). There is no authorization here: the one user is a
+ * cluster admin.
+ */
+const REVIEWS: Record<string, object> = {
+	"/apis/authorization.k8s.io/v1/selfsubjectaccessreviews": {
+		kind: "SelfSubjectAccessReview", apiVersion: "authorization.k8s.io/v1", metadata: {},
+		spec: {}, status: { allowed: true, reason: "webernetes has one user, a cluster admin" },
+	},
+	"/apis/authorization.k8s.io/v1/selfsubjectrulesreviews": {
+		kind: "SelfSubjectRulesReview", apiVersion: "authorization.k8s.io/v1", metadata: {}, spec: {},
+		status: {
+			resourceRules: [{ verbs: ["*"], apiGroups: ["*"], resources: ["*"] }],
+			nonResourceRules: [{ verbs: ["*"], nonResourceURLs: ["*"] }],
+			incomplete: false,
+		},
+	},
+	"/apis/authentication.k8s.io/v1/selfsubjectreviews": {
+		kind: "SelfSubjectReview", apiVersion: "authentication.k8s.io/v1", metadata: {},
+		status: { userInfo: { username: "admin", groups: ["system:masters", "system:authenticated"] } },
+	},
+};
 
 const apiPrefix = (group: string) => (group ? `/apis/${group}/v1` : "/api/v1");
 
@@ -230,7 +258,7 @@ function resourceList(cluster: w8s.Cluster, group: string) {
 }
 
 const VERB_METHOD = {
-	get: "read", list: "list", create: "create", update: "replace", patch: "patch", delete: "delete", deletecollection: "deleteCollection", watch: "list",
+	get: "read", list: "list", create: "create", update: "replace", patch: "replace", delete: "delete", deletecollection: "deleteCollection", watch: "list",
 } as const;
 
 function methodName(r: Resource, verb: string, name: string | undefined, namespace?: string | undefined, subresource?: string): string {
@@ -238,43 +266,139 @@ function methodName(r: Resource, verb: string, name: string | undefined, namespa
 	return `${verb}${r.namespaced ? "Namespaced" : ""}${r.kind}${subresource ? capitalize(subresource) : ""}`;
 }
 
+type ClientCall = (param: object) => Promise<Obj & { items?: Obj[] }>;
+
+/** The client method for `verb` on the target, or a 405. webernetes has no pods/status read, so that reads the pod. */
+function clientCall(cluster: w8s.Cluster, t: Target, verb: string): ClientCall {
+	const client = t.resource.client(cluster.api) as Record<string, ClientCall>;
+	let method = methodName(t.resource, verb, t.name, t.namespace, t.subresource);
+	if (!client[method] && verb === "read" && t.subresource === "status") method = methodName(t.resource, verb, t.name, t.namespace);
+	const fn = client[method];
+	if (typeof fn !== "function") {
+		throw apiError(405, "MethodNotAllowed", `${verb} ${t.resource.name}${t.subresource ? `/${t.subresource}` : ""} is not supported by webernetes`);
+	}
+	return (param) => fn.call(client, param);
+}
+
+const CONFLICT_RETRIES = 5;
+
 async function call(cluster: w8s.Cluster, req: HttpRequest, t: Target): Promise<HttpReply> {
 	const verb = t.name
 		? ({ GET: "read", PUT: "replace", PATCH: "patch", DELETE: "delete" } as const)[req.method]
 		: ({ GET: "list", POST: "create", DELETE: "deleteCollection" } as const)[req.method];
 	if (!verb) return statusReply(status(405, "MethodNotAllowed", `${req.method} is not supported on this resource`));
-	const client = t.resource.client(cluster.api) as Record<string, (param: object, options?: object) => Promise<unknown>>;
-	const method = methodName(t.resource, verb, t.name, t.namespace, t.subresource);
-	if (typeof client[method] !== "function") {
-		return statusReply(status(405, "MethodNotAllowed", `${verb} ${t.resource.name}${t.subresource ? `/${t.subresource}` : ""} is not supported by webernetes`));
-	}
 	const q = req.url.searchParams;
+	const dryRun = q.get("dryRun") === "All";
 	const body = !req.body.length ? undefined
 		: isProtobuf(req.body) ? await decodeProtobuf(req.body)
 		: JSON.parse(new TextDecoder().decode(req.body));
+	const ref = { ...(t.name && { name: t.name }), ...(t.namespace && { namespace: t.namespace }) };
 	const param = {
-		...(t.name && { name: t.name }),
-		...(t.namespace && { namespace: t.namespace }),
+		...ref,
 		...(body !== undefined && { body }),
 		...(q.get("labelSelector") && { labelSelector: q.get("labelSelector") }),
 		...(q.get("fieldSelector") && { fieldSelector: q.get("fieldSelector") }),
-		...(q.get("dryRun") && { dryRun: q.get("dryRun") }),
 	};
 	if (verb === "create" && t.namespace && body) body.metadata = { ...body.metadata, namespace: t.namespace };
-	const options = verb === "patch" ? { headers: { "Content-Type": req.headers.get("content-type") ?? "" } } : undefined;
-	const result = await client[method]!.call(client, param, options) as Obj & { items?: Obj[] };
+
+	let result: Obj & { items?: Obj[] };
+	if (verb === "patch") {
+		result = await patch(cluster, t, req.headers.get("content-type") ?? "", body, dryRun);
+	} else if (!dryRun || verb === "read" || verb === "list") {
+		result = await clientCall(cluster, t, verb)(param);
+	} else if (verb === "create") {
+		result = await dryRunCreate(cluster, t, body ?? {});
+	} else if (verb === "replace") {
+		clientCall(cluster, t, "replace");
+		await clientCall(cluster, t, "read")(ref);
+		result = body;
+	} else if (verb === "delete") {
+		clientCall(cluster, t, "delete");
+		result = await clientCall(cluster, t, "read")(ref);
+	} else {
+		clientCall(cluster, t, verb);
+		result = {};
+	}
 
 	const apiVersion = t.subresource === "scale" ? "autoscaling/v1" : groupVersion(t.resource.group);
 	const kind = t.subresource === "scale" ? "Scale" : t.resource.kind;
 	if (verb === "list") {
-		result.items = (result.items ?? []).map((o) => ({ ...o, kind, apiVersion }));
+		result.items = (result.items ?? []).map((o) => served(t.resource, { ...o, kind, apiVersion }));
 		if (wantsTable(req)) return json(200, table(t.resource, result.items, result.metadata?.resourceVersion));
 		return json(200, { ...result, kind: `${kind}List`, apiVersion });
 	}
 	if (verb === "deleteCollection") return json(200, { kind: "Status", apiVersion: "v1", status: "Success", metadata: {} });
-	const obj = result?.kind === "Status" ? result : { ...result, kind, apiVersion };
+	const obj = result?.kind === "Status" ? result : served(t.resource, { ...result, kind, apiVersion });
 	if (verb === "read" && !t.subresource && wantsTable(req)) return json(200, table(t.resource, [obj], obj.metadata?.resourceVersion));
 	return json(verb === "create" ? 201 : 200, obj);
+}
+
+/**
+ * Reads the object, applies the patch here and writes it back with a replace.
+ * The read's resourceVersion guards the write, and a lost race is retried,
+ * unless the patch named a resourceVersion of its own.
+ */
+async function patch(cluster: w8s.Cluster, t: Target, contentType: string, body: unknown, dryRun: boolean): Promise<Obj> {
+	const type = contentType.split(";")[0]!.trim();
+	if (!(type in PATCH_TYPES)) throw apiError(415, "UnsupportedMediaType", `Unsupported Media Type: ${type}`);
+	const apply = PATCH_TYPES[type as PatchType] as (doc: unknown, patch: unknown) => Obj;
+	const read = clientCall(cluster, t, "read");
+	const replace = clientCall(cluster, t, "replace");
+	const ref = { name: t.name, ...(t.namespace && { namespace: t.namespace }) };
+	for (let attempt = 0; ; attempt++) {
+		const current = await read(ref);
+		let next: Obj;
+		try {
+			next = apply(current, body);
+		} catch (e) {
+			if (e instanceof PatchError) throw apiError(422, "Invalid", e.message);
+			throw e;
+		}
+		const pinned = next.metadata?.resourceVersion !== current.metadata?.resourceVersion;
+		next.metadata = { ...next.metadata, name: current.metadata?.name, namespace: current.metadata?.namespace };
+		if (dryRun) return next;
+		try {
+			return await replace({ ...ref, body: next });
+		} catch (e) {
+			if (pinned || attempt >= CONFLICT_RETRIES || errorStatus(e).reason !== "Conflict") throw e;
+		}
+	}
+}
+
+/** What a create would return, without creating: the server-set metadata filled in. */
+async function dryRunCreate(cluster: w8s.Cluster, t: Target, body: Obj): Promise<Obj> {
+	clientCall(cluster, t, "create");
+	const meta = body.metadata ?? {};
+	if (meta.name) {
+		const exists = await clientCall(cluster, t, "read")({ name: meta.name, ...(t.namespace && { namespace: t.namespace }) }).then(() => true, () => false);
+		if (exists) throw apiError(409, "AlreadyExists", `${t.resource.singular} "${meta.name}" already exists`);
+	}
+	const suffix = Array.from(crypto.getRandomValues(new Uint8Array(5)), (b) => "bcdfghjklmnpqrstvwxz2456789"[b % 27]).join("");
+	return {
+		...body,
+		metadata: { ...meta, name: meta.name ?? `${meta.generateName ?? ""}${suffix}`, uid: crypto.randomUUID(), creationTimestamp: new Date() },
+	};
+}
+
+/**
+ * Fields a real API server always sets and kubectl dereferences without a nil
+ * check: describe reads each EndpointSlice port's name, and debug reads the
+ * pod's securityContext.
+ */
+function served<T extends Obj>(r: Resource, o: T): T {
+	if (r.name === "pods") {
+		const pod = o as w8s.V1Pod;
+		if (pod.spec) pod.spec.securityContext ??= {};
+	}
+	if (r.name === "endpointslices") {
+		const slice = o as unknown as w8s.V1EndpointSlice;
+		for (const p of slice.ports ?? []) {
+			p.name ??= "";
+			p.protocol ??= "TCP";
+		}
+		for (const e of slice.endpoints ?? []) e.conditions ??= {};
+	}
+	return o;
 }
 
 async function watch(cluster: w8s.Cluster, req: HttpRequest, t: Target): Promise<HttpReply> {
@@ -291,7 +415,7 @@ async function watch(cluster: w8s.Cluster, req: HttpRequest, t: Target): Promise
 	const apiVersion = groupVersion(t.resource.group);
 	const lines = new AsyncQueue<string>();
 	const send = (type: string, obj: unknown) => {
-		const object = { ...(obj as Obj), kind: t.resource.kind, apiVersion };
+		const object = served(t.resource, { ...(obj as Obj), kind: t.resource.kind, apiVersion });
 		lines.push(`${encode({ type, object: asTable ? table(t.resource, [object], object.metadata?.resourceVersion) : object })}\n`);
 	};
 	// A streaming list (kubectl wait, delete and rollout status): the current objects, then the bookmark
@@ -439,10 +563,16 @@ interface Status {
 	message: string;
 	reason: string;
 	code: number;
+	details: object;
 }
 
+/** `details` is always there: kubectl debug reads details.name off a 404 without a nil check. */
 function status(code: number, reason: string, message: string): Status {
-	return { kind: "Status", apiVersion: "v1", metadata: {}, status: "Failure", message, reason, code };
+	return { kind: "Status", apiVersion: "v1", metadata: {}, status: "Failure", message, reason, code, details: {} };
+}
+
+function apiError(code: number, reason: string, message: string): Error {
+	return Object.assign(new Error(message), { code, body: { message, reason } });
 }
 
 function errorStatus(e: unknown): Status {
