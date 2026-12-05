@@ -32,3 +32,4 @@ export type DesktopInput =
 	| { t: "wheel"; clicks: number }
 	| { t: "key"; code: string; down: boolean }
 	| { t: "release" };
+export const REGISTRY_PATH = "/registry";

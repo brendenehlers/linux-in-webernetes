@@ -1,4 +1,6 @@
 import * as w8s from "@ngrok/webernetes";
+import { OciSource } from "./oci-image.ts";
+import { CONTAINER_DISK_PREFIX } from "./pod-vm.ts";
 import { DESKTOP_PORT, type DesktopStatus } from "./protocol.ts";
 import { POD_DISK_PREFIX, XfceImage } from "./xfce-image.ts";
 
@@ -18,7 +20,7 @@ async function collectOrphanDisks(): Promise<void> {
 	if (!dir) return;
 	const names: string[] = [];
 	for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) {
-		if (name.startsWith(POD_DISK_PREFIX)) names.push(name);
+		if (name.startsWith(POD_DISK_PREFIX) || name.startsWith(CONTAINER_DISK_PREFIX)) names.push(name);
 	}
 	for (const name of names) await dir.removeEntry(name, { recursive: true }).catch(() => {});
 }
@@ -27,6 +29,7 @@ export async function startCluster(): Promise<w8s.Cluster> {
 	await collectOrphanDisks();
 	const cluster = new w8s.Cluster();
 	cluster.registerImage(XfceImage);
+	cluster.addImageSource(new OciSource());
 	await cluster.init();
 	return cluster;
 }

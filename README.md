@@ -3,7 +3,8 @@
 Kubernetes in the browser ([webernetes](https://github.com/ngrok/webernetes))
 scheduling real Linux kernels in the browser
 ([unkernel](https://github.com/pithings/unkernel)), each running an Xfce
-desktop.
+desktop. Any other image is pulled from its registry and run as real Linux
+containers in a VM per pod.
 
 ## Run it
 
@@ -47,7 +48,10 @@ kubectl scale deployment xfce --replicas=3
 kubectl exec deploy/xfce -- sh -c 'uname -a; free -m'
 kubectl logs deploy/xfce
 kubectl run lone-desktop --image=unkernel/xfce:4.20
-kubectl create deployment web --image=busybox --replicas=2 -- sleep 3600
+kubectl create deployment web --image=nginx:alpine --port=80 --replicas=2
+kubectl expose deployment web --port=80
+kubectl run curl --image=alpine/curl --restart=Never -- curl -s http://web
+kubectl logs curl
 kubectl get all -w
 ```
 
@@ -76,7 +80,7 @@ IndexedDB, so kubectl is installed once.
 The image `unkernel/xfce:4.20` is `src/xfce-image.ts`. Each pod gets its own
 kernel in its own Web Worker and its own ext4 disk in OPFS, which is removed
 when the pod is deleted. A new pod's disk is a copy of the Xfce disk image
-(`src/xfce-disk.ts`); a restarted container keeps its disk. The guest starts
+(`src/disk-image.ts`); a restarted container keeps its disk. The guest starts
 Xorg on `/dev/fb0` and `xfce4-session`.
 
 The image is built once per browser: a VM of its own boots stock Alpine, runs
@@ -93,7 +97,7 @@ at a time, and writes a finished header last; unkernel then opens a complete
 disk. Three desktops starting at once grew the page's memory by about 80 MiB
 before their VMs booted, where passing the image as a template grew it by
 about 3 GiB. This writes unkernel's OPFS disk layout directly (the comment in
-`src/xfce-disk.ts` describes it), so an unkernel upgrade that changes the
+`src/disk-image.ts` describes it), so an unkernel upgrade that changes the
 layout fails there.
 
 A pod serves its screen and input over the pod network on port 6080
@@ -108,6 +112,49 @@ every animation frame (68 a second with the pointer moving, about 50 ms from
 input to new pixels); the wall's tiles redraw four times a second. The readiness probe
 and `kubectl exec` run in the guest.
 
+## How a container pod works
+
+webernetes asks an image source before its own images (`src/oci-image.ts`),
+and every image but webernetes' system images, `unkernel/*` and the pause
+image is a real one. Pulling resolves the reference as Docker does (`nginx`
+is `docker.io/library/nginx:latest`), takes the `linux/arm64` manifest (the
+guest is aarch64, so an image without one fails to pull), and downloads the
+config and layers into Cache Storage by digest (`src/oci.ts`), so each blob
+is fetched once per browser. Registries send no CORS headers either, so the
+page reaches them through `/registry/<host>/...`, which `vite.config.ts`
+forwards to an allowlist of registries, following blob redirects.
+
+Each such pod gets one VM, shared by its containers (`src/pod-vm.ts`). Its
+disk starts as a copy of a small image, Alpine with socat, util-linux and
+GNU tar, built once per browser as the Xfce image is. The page decompresses
+each layer and pipes it into `tar` in the guest, applying the layer's
+whiteouts first, so an image is laid out once per pod (about 2 seconds for
+`nginx:alpine`, 5 for the Debian-based `nginx`). A container's root is an
+overlay of that tree, so a restart starts from a clean copy. It runs through
+`unshare --root` in its own mount, UTS, IPC and PID namespaces, so it is
+PID 1, as the image's `USER` (or `runAsUser`), with the image's environment
+under the container's. `command` and `args` replace `ENTRYPOINT` and `CMD`
+as in Kubernetes. Stop sends the signal to the container's PID 1, so a
+process that handles SIGTERM shuts down cleanly. `kubectl exec` and exec
+probes enter the container's namespaces with `nsenter`.
+
+The pod's network is a network namespace in the guest with the pod's IP,
+joined to the VM's own namespace by a veth pair, so the pod owns every port
+on its address and its containers share `localhost`:
+
+- Inbound, the pod listens on the cluster network on each declared
+  `containerPort` and each port the image exposes. A connection crosses to
+  the guest over vsock, and socat in the VM's namespace connects it to the
+  pod's IP.
+- Outbound, each Service's ClusterIP sits on the VM's loopback with a socat
+  listener per port, which crosses back over vsock to the cluster network.
+  The pod's `/etc/hosts` names every Service
+  (`web`, `web.default.svc.cluster.local`), refreshed every 5 seconds.
+
+So pods reach each other through Services and their names, not pod IPs, and
+nothing outside the cluster: there is no NAT to the internet. The VM stops,
+and its disk is removed, once the pod is deleted or has finished.
+
 Alpine's mirrors send no CORS headers, so pods and the kubectl VM fetch
 packages through `/apk-mirror`, which `vite.config.ts` proxies to
 `dl-cdn.alpinelinux.org`.
@@ -119,7 +166,10 @@ Hosting elsewhere needs that rewrite plus the
 | Path | What it is |
 | --- | --- |
 | `src/xfce-image.ts` | The image: kernel, disk, screen server, exec |
-| `src/xfce-disk.ts` | Building and keeping the disk image with Xfce installed |
+| `src/disk-image.ts` | Building and keeping a VM disk image from a setup script, and copying it to a pod's disk |
+| `src/oci.ts` | Pulling images from registries: references, tokens, manifests, cached blobs, layer whiteouts |
+| `src/oci-image.ts` | The image source for real images, and the container they run as |
+| `src/pod-vm.ts` | A pod's VM: its network namespace, Service proxies, image layout, containers and exec |
 | `src/protocol.ts` | The HTTP contract between a desktop pod and the cluster |
 | `src/screens.ts` | The page's direct line to each running desktop's pixels and input |
 | `src/cluster.ts` | Cluster start, the desktop Deployment and its scaling, the desktop client |
