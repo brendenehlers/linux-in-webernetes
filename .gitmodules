@@ -1,3 +1,4 @@
 [submodule "vendor/webernetes"]
 	path = vendor/webernetes
-	url = https://github.com/ngrok/webernetes.git
+	url = https://github.com/brendenehlers/webernetes.git
+	branch = linux-in-webernetes

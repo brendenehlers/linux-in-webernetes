@@ -15,7 +15,8 @@ npm run dev
 ```
 
 webernetes is vendored as a git submodule in `vendor/webernetes`, on the
-branch `linux-in-webernetes`, and built from source with the app: Vite and
+branch `linux-in-webernetes` of the fork
+[brendenehlers/webernetes](https://github.com/brendenehlers/webernetes), and built from source with the app: Vite and
 TypeScript resolve `@ngrok/webernetes` to its `src/index.ts`.
 
 Open http://localhost:5173. The desktops are the replicas of the Deployment
