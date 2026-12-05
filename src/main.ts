@@ -42,7 +42,6 @@ interface NodePanel {
 	el: HTMLElement;
 	desktops: HTMLElement;
 	others: HTMLElement;
-	ready: HTMLElement;
 }
 
 const views = new Map<string, DesktopView>();
@@ -98,14 +97,13 @@ function nodePanel(name: string): NodePanel {
 	const section = el("section", name === UNSCHEDULED ? "node unscheduled" : "node");
 	section.dataset.node = name;
 	const head = el("div", "node-head");
-	const ready = el("span", "dot tone-muted");
-	head.append(ready, el("span", "node-name", name === UNSCHEDULED ? "unscheduled" : name));
+	head.append(el("span", "node-name", name === UNSCHEDULED ? "unscheduled" : name));
 	const body = el("div", "node-body");
 	const desktops = el("div", "desktops");
 	const others = el("div", "others");
 	body.append(desktops, others);
 	section.append(head, body);
-	const panel = { el: section, desktops, others, ready };
+	const panel = { el: section, desktops, others };
 	nodes.set(name, panel);
 	// Unscheduled first, then nodes by name.
 	const after = [...nodes.keys()].filter((n) => n !== UNSCHEDULED && n > name).sort()[0];
@@ -122,10 +120,7 @@ function onNode(type: string, node: w8s.V1Node): void {
 		nodes.delete(name);
 		return;
 	}
-	const panel = nodePanel(name);
-	const ready = node.status?.conditions?.find((c) => c.type === "Ready")?.status === "True";
-	panel.ready.className = `dot ${ready ? "tone-ok" : "tone-bad"}`;
-	panel.ready.title = ready ? "Ready" : "NotReady";
+	nodePanel(name);
 }
 
 

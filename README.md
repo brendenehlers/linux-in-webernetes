@@ -16,8 +16,8 @@ Open http://localhost:5173. The desktops are the replicas of the Deployment
 `xfce`; `?desktops=N` sets how many it starts with (default 1), and the
 `−` and `+` stepper in the header scales it.
 
-The page is a wall of nodes. Each node panel shows its Ready state, a live
-thumbnail of every desktop scheduled on it, and a chip for any other pod (from
+The page is a wall of nodes. Each node panel shows a live thumbnail of every
+desktop scheduled on it, and a chip for any other pod (from
 `kubectl run`, say); pods waiting for a node sit in an "unscheduled" panel.
 Until a desktop paints, its tile shows which step it is on (hover for detail).
 Click a tile to view that desktop full size and control it: click its screen to
