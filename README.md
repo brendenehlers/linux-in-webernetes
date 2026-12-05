@@ -14,8 +14,9 @@ npm run dev
 
 Open http://localhost:5173. `?desktops=N` sets how many desktop pods start
 (default 1). The first desktop in a browser builds a disk image with Xfce
-installed, about 45 seconds; every later pod starts its session in about 6
-seconds. The desktop takes another 30 to 60 seconds to paint. Needs JSPI: Chrome or Edge
+installed, about 65 seconds; every later pod starts its session in about 6
+to 14 seconds (more when several start at once). The desktop takes another
+30 to 60 seconds to paint. Needs JSPI: Chrome or Edge
 137+, Firefox 153+, Safari 27+.
 
 The terminal at the bottom is bash in a separate Linux VM with Alpine's
@@ -60,10 +61,20 @@ Xorg on `/dev/fb0` and `xfce4-session`.
 
 The image is built once per browser: a VM of its own boots stock Alpine, runs
 `apk add xorg-server xfce4 ...` onto an empty OPFS disk, and stops. Its
-non-zero blocks are packed into a kwsparse file (about 630 MiB) in the OPFS
-root, named after a hash of the setup script, so changing the packages builds
-a new image and deletes the old one. Pods that start during the build wait for
-it and show its output in their logs. It serves its screen and input over the pod network on
+non-zero blocks are streamed into a gzipped kwsparse file (about 250 MiB, 630
+uncompressed) in the OPFS root, named after a hash of the setup script, so
+changing the packages builds a new image and deletes the old one. Pods that
+start during the build wait for it and show its output in their logs.
+
+A new pod's disk is not handed to unkernel as a template, which it would
+inflate whole in memory. The page streams the image through
+`DecompressionStream` straight into the disk's extent files, one 8 MiB extent
+at a time, and writes a finished header last; unkernel then opens a complete
+disk. Three desktops starting at once grew the page's memory by about 80 MiB
+before their VMs booted, where passing the image as a template grew it by
+about 3 GiB. This writes unkernel's OPFS disk layout directly (the comment in
+`src/xfce-disk.ts` describes it), so an unkernel upgrade that changes the
+layout fails there. It serves its screen and input over the pod network on
 port 6080 (`GET /frame`, `GET /status`, `POST /input`), and the page talks to
 it only through `cluster.fetch()`. The readiness probe and `kubectl exec` run
 in the guest.

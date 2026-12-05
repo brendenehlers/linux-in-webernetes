@@ -8,7 +8,7 @@ import {
 	type DesktopPhase,
 	type DesktopStatus,
 } from "./protocol.ts";
-import { SETUP, distroUrl, netSpec, xfceDiskImage } from "./xfce-disk.ts";
+import { SETUP, distroUrl, netSpec, seedPodDisk } from "./xfce-disk.ts";
 
 const FRAME_INTERVAL_MS = 100;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -72,23 +72,20 @@ export class XfceImage extends w8s.BaseImage {
 
 	private async start(ctx: w8s.ProcessContext): Promise<WorkerKernel> {
 		const disk = diskName(ctx.pod.uid);
-		// A restarted container finds its disk; a new pod's disk is made from the Xfce image.
-		const fresh = !(await dataDiskInfo({ name: disk, backend: "opfs" })).complete;
-		let template: Uint8Array | "bundled" = "bundled";
-		if (fresh) {
-			this.set("installing", "waiting for the Xfce disk image", ctx);
-			const image = await xfceDiskImage((text) => {
+		// A restarted container finds its disk; a new pod's disk is a copy of the Xfce image.
+		if (!(await dataDiskInfo({ name: disk, backend: "opfs" })).complete) {
+			this.set("installing", "copying the Xfce disk image", ctx);
+			await seedPodDisk(disk, (text) => {
 				ctx.writeStdout(text);
 				const line = text.trim().split("\n").at(-1);
 				if (line) this.status = { ...this.status, detail: line };
 			});
-			template = new Uint8Array(await image.arrayBuffer());
 		}
-		this.set("booting", `kernel in a worker, disk ${disk}${fresh ? " from the Xfce image" : ""}`, ctx);
+		this.set("booting", `kernel in a worker, disk ${disk}`, ctx);
 		const vm = await createKernel({
 			worker: true,
 			distro: distroUrl(),
-			disks: [{ kind: "data", template, backend: "opfs", name: disk }],
+			disks: [{ kind: "data", template: "bundled", backend: "opfs", name: disk }],
 			net: netSpec(),
 			display: { ...SCREEN },
 			memoryMiB: 512,
