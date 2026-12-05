@@ -277,7 +277,7 @@ async function call(cluster: w8s.Cluster, req: HttpRequest, t: Target): Promise<
 	return json(verb === "create" ? 201 : 200, obj);
 }
 
-function watch(cluster: w8s.Cluster, req: HttpRequest, t: Target): HttpReply {
+async function watch(cluster: w8s.Cluster, req: HttpRequest, t: Target): Promise<HttpReply> {
 	if (t.name) return statusReply(status(400, "BadRequest", "watch a collection with a fieldSelector instead"));
 	const prefix = t.resource.group ? `/apis/${t.resource.group}/v1` : "/api/v1";
 	const path = `${prefix}${t.namespace ? `/namespaces/${encodeURIComponent(t.namespace)}` : ""}/${t.resource.name}`;
@@ -290,13 +290,31 @@ function watch(cluster: w8s.Cluster, req: HttpRequest, t: Target): HttpReply {
 	const asTable = wantsTable(req);
 	const apiVersion = groupVersion(t.resource.group);
 	const lines = new AsyncQueue<string>();
+	const send = (type: string, obj: unknown) => {
+		const object = { ...(obj as Obj), kind: t.resource.kind, apiVersion };
+		lines.push(`${encode({ type, object: asTable ? table(t.resource, [object], object.metadata?.resourceVersion) : object })}\n`);
+	};
+	// A streaming list (kubectl wait, delete and rollout status): the current objects, then the bookmark
+	// that marks their end, then changes since. client-go waits for that bookmark before it acts.
+	if (truthy(q.get("sendInitialEvents"))) {
+		const client = t.resource.client(cluster.api) as Record<string, (param: object) => Promise<Obj & { items?: Obj[] }>>;
+		const list = await client[methodName(t.resource, "list", undefined, t.namespace)]!.call(client, {
+			...(t.namespace && { namespace: t.namespace }),
+			...(params.labelSelector && { labelSelector: params.labelSelector }),
+			...(params.fieldSelector && { fieldSelector: params.fieldSelector }),
+		});
+		for (const item of list.items ?? []) send("ADDED", item);
+		const resourceVersion = list.metadata?.resourceVersion;
+		lines.push(`${encode({
+			type: "BOOKMARK",
+			object: { kind: t.resource.kind, apiVersion, metadata: { resourceVersion, annotations: { "k8s.io/initial-events-end": "true" } } },
+		})}\n`);
+		params.resourceVersion = resourceVersion;
+	}
 	const timeout = Number(q.get("timeoutSeconds") ?? 0);
 	const stop = new w8s.Watch(cluster.kubeConfig).watch(
 		path, params,
-		(type, obj) => {
-			const object = { ...(obj as Obj), kind: t.resource.kind, apiVersion };
-			lines.push(`${encode({ type, object: asTable ? table(t.resource, [object], object.metadata?.resourceVersion) : object })}\n`);
-		},
+		send,
 		(err) => {
 			if (err) lines.push(`${encode({ type: "ERROR", object: errorStatus(err) })}\n`);
 			lines.end();
