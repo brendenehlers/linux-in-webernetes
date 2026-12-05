@@ -3,5 +3,5 @@ dist/
 *.log
 spike/data.img
 spike/run*.out
-spike/frames/t*.png
+spike/frames/t[0-9]*.png
 public/distros/
