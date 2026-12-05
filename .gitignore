@@ -5,4 +5,3 @@ spike/data.img
 spike/run*.out
 spike/frames/t[0-9]*.png
 public/distros/
-public/apk-mirror/

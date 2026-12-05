@@ -3,9 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "setup": "node scripts/setup.mjs",
-    "dev": "npm run setup && vite",
-    "build": "npm run setup && tsc --noEmit && vite build",
+    "distro": "node scripts/fetch-distro.mjs",
+    "dev": "npm run distro && vite",
+    "build": "npm run distro && tsc --noEmit && vite build",
     "check": "tsc --noEmit"
   },
   "dependencies": {
