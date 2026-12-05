@@ -1,0 +1,92 @@
+/*
+Copyright The Kubernetes Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+syntax = "proto2";
+
+package k8s.io.api.discovery.v1;
+
+import "k8s.io/api/core/v1/generated.proto";
+import "k8s.io/apimachinery/pkg/apis/meta/v1/generated.proto";
+import "k8s.io/apimachinery/pkg/runtime/generated.proto";
+import "k8s.io/apimachinery/pkg/runtime/schema/generated.proto";
+
+option go_package = "k8s.io/api/discovery/v1";
+
+message Endpoint {
+  repeated string addresses = 1;
+
+  optional EndpointConditions conditions = 2;
+
+  optional string hostname = 3;
+
+  optional .k8s.io.api.core.v1.ObjectReference targetRef = 4;
+
+  map<string, string> deprecatedTopology = 5;
+
+  optional string nodeName = 6;
+
+  optional string zone = 7;
+
+  optional EndpointHints hints = 8;
+}
+
+message EndpointConditions {
+  optional bool ready = 1;
+
+  optional bool serving = 2;
+
+  optional bool terminating = 3;
+}
+
+message EndpointHints {
+  repeated ForZone forZones = 1;
+
+  repeated ForNode forNodes = 2;
+}
+
+message EndpointPort {
+  optional string name = 1;
+
+  optional string protocol = 2;
+
+  optional int32 port = 3;
+
+  optional string appProtocol = 4;
+}
+
+message EndpointSlice {
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.ObjectMeta metadata = 1;
+
+  optional string addressType = 4;
+
+  repeated Endpoint endpoints = 2;
+
+  repeated EndpointPort ports = 3;
+}
+
+message EndpointSliceList {
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.ListMeta metadata = 1;
+
+  repeated EndpointSlice items = 2;
+}
+
+message ForNode {
+  optional string name = 1;
+}
+
+message ForZone {
+  optional string name = 1;
+}

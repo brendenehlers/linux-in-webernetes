@@ -31,35 +31,25 @@ export async function startCluster(): Promise<w8s.Cluster> {
 	return cluster;
 }
 
-/** A bare Pod; desktop images get their port and an in-guest readiness probe. */
-export async function createDesktop(
-	cluster: w8s.Cluster,
-	name: string,
-	namespace = "default",
-	image = DESKTOP_IMAGE,
-	command: string[] = [],
-): Promise<void> {
-	const desktop = isDesktopImage(image);
+/** A bare desktop Pod with its port and an in-guest readiness probe. */
+export async function createDesktop(cluster: w8s.Cluster, name: string): Promise<void> {
 	await cluster.apply([
 		{
 			apiVersion: "v1",
 			kind: "Pod",
-			metadata: { name, namespace, labels: { run: name } },
+			metadata: { name, labels: { run: name } },
 			spec: {
 				containers: [
 					{
-						name: desktop ? "desktop" : name,
-						image,
-						...(command.length && { command }),
-						...(desktop && {
-							ports: [{ name: "desktop", containerPort: DESKTOP_PORT }],
-							readinessProbe: {
-								exec: { command: ["pgrep", "xfdesktop"] },
-								initialDelaySeconds: 5,
-								periodSeconds: 5,
-								timeoutSeconds: 5,
-							},
-						}),
+						name: "desktop",
+						image: DESKTOP_IMAGE,
+						ports: [{ name: "desktop", containerPort: DESKTOP_PORT }],
+						readinessProbe: {
+							exec: { command: ["pgrep", "xfdesktop"] },
+							initialDelaySeconds: 5,
+							periodSeconds: 5,
+							timeoutSeconds: 5,
+						},
 					},
 				],
 			},

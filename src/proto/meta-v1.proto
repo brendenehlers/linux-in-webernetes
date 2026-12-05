@@ -1,0 +1,420 @@
+/*
+Copyright The Kubernetes Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+syntax = "proto2";
+
+package k8s.io.apimachinery.pkg.apis.meta.v1;
+
+import "k8s.io/apimachinery/pkg/runtime/generated.proto";
+import "k8s.io/apimachinery/pkg/runtime/schema/generated.proto";
+
+option go_package = "k8s.io/apimachinery/pkg/apis/meta/v1";
+
+message APIGroup {
+  optional string name = 1;
+
+  repeated GroupVersionForDiscovery versions = 2;
+
+  optional GroupVersionForDiscovery preferredVersion = 3;
+
+  repeated ServerAddressByClientCIDR serverAddressByClientCIDRs = 4;
+}
+
+message APIGroupList {
+  repeated APIGroup groups = 1;
+}
+
+message APIResource {
+  optional string name = 1;
+
+  optional string singularName = 6;
+
+  optional bool namespaced = 2;
+
+  optional string group = 8;
+
+  optional string version = 9;
+
+  optional string kind = 3;
+
+  optional Verbs verbs = 4;
+
+  repeated string shortNames = 5;
+
+  repeated string categories = 7;
+
+  optional string storageVersionHash = 10;
+}
+
+message APIResourceList {
+  optional string groupVersion = 1;
+
+  repeated APIResource resources = 2;
+}
+
+message APIVersions {
+  repeated string versions = 1;
+
+  repeated ServerAddressByClientCIDR serverAddressByClientCIDRs = 2;
+}
+
+message ApplyOptions {
+  repeated string dryRun = 1;
+
+  optional bool force = 2;
+
+  optional string fieldManager = 3;
+}
+
+message Condition {
+  optional string type = 1;
+
+  optional string status = 2;
+
+  optional int64 observedGeneration = 3;
+
+  optional Time lastTransitionTime = 4;
+
+  optional string reason = 5;
+
+  optional string message = 6;
+}
+
+message CreateOptions {
+  repeated string dryRun = 1;
+
+  optional string fieldManager = 3;
+
+  optional string fieldValidation = 4;
+}
+
+message DeleteOptions {
+  optional int64 gracePeriodSeconds = 1;
+
+  optional Preconditions preconditions = 2;
+
+  optional bool orphanDependents = 3;
+
+  optional string propagationPolicy = 4;
+
+  repeated string dryRun = 5;
+
+  optional bool ignoreStoreReadErrorWithClusterBreakingPotential = 6;
+}
+
+message Duration {
+  optional int64 duration = 1;
+}
+
+message FieldSelectorRequirement {
+  optional string key = 1;
+
+  optional string operator = 2;
+
+  repeated string values = 3;
+}
+
+message FieldsV1 {
+  optional bytes Raw = 1;
+}
+
+message GetOptions {
+  optional string resourceVersion = 1;
+}
+
+message GroupKind {
+  optional string group = 1;
+
+  optional string kind = 2;
+}
+
+message GroupResource {
+  optional string group = 1;
+
+  optional string resource = 2;
+}
+
+message GroupVersion {
+  optional string group = 1;
+
+  optional string version = 2;
+}
+
+message GroupVersionForDiscovery {
+  optional string groupVersion = 1;
+
+  optional string version = 2;
+}
+
+message GroupVersionKind {
+  optional string group = 1;
+
+  optional string version = 2;
+
+  optional string kind = 3;
+}
+
+message GroupVersionResource {
+  optional string group = 1;
+
+  optional string version = 2;
+
+  optional string resource = 3;
+}
+
+message LabelSelector {
+  map<string, string> matchLabels = 1;
+
+  repeated LabelSelectorRequirement matchExpressions = 2;
+}
+
+message LabelSelectorRequirement {
+  optional string key = 1;
+
+  optional string operator = 2;
+
+  repeated string values = 3;
+}
+
+message List {
+  optional ListMeta metadata = 1;
+
+  repeated .k8s.io.apimachinery.pkg.runtime.RawExtension items = 2;
+}
+
+message ListMeta {
+  optional string selfLink = 1;
+
+  optional string resourceVersion = 2;
+
+  optional string continue = 3;
+
+  optional int64 remainingItemCount = 4;
+
+  optional ShardInfo shardInfo = 5;
+}
+
+message ListOptions {
+  optional string labelSelector = 1;
+
+  optional string fieldSelector = 2;
+
+  optional bool watch = 3;
+
+  optional bool allowWatchBookmarks = 9;
+
+  optional string resourceVersion = 4;
+
+  optional string resourceVersionMatch = 10;
+
+  optional int64 timeoutSeconds = 5;
+
+  optional int64 limit = 7;
+
+  optional string continue = 8;
+
+  optional bool sendInitialEvents = 11;
+
+  optional string shardSelector = 15;
+}
+
+message ManagedFieldsEntry {
+  optional string manager = 1;
+
+  optional string operation = 2;
+
+  optional string apiVersion = 3;
+
+  optional Time time = 4;
+
+  optional string fieldsType = 6;
+
+  optional FieldsV1 fieldsV1 = 7;
+
+  optional string subresource = 8;
+}
+
+message MicroTime {
+  optional int64 seconds = 1;
+
+  optional int32 nanos = 2;
+}
+
+message ObjectMeta {
+  optional string name = 1;
+
+  optional string generateName = 2;
+
+  optional string namespace = 3;
+
+  optional string selfLink = 4;
+
+  optional string uid = 5;
+
+  optional string resourceVersion = 6;
+
+  optional int64 generation = 7;
+
+  optional Time creationTimestamp = 8;
+
+  optional Time deletionTimestamp = 9;
+
+  optional int64 deletionGracePeriodSeconds = 10;
+
+  map<string, string> labels = 11;
+
+  map<string, string> annotations = 12;
+
+  repeated OwnerReference ownerReferences = 13;
+
+  repeated string finalizers = 14;
+
+  repeated ManagedFieldsEntry managedFields = 17;
+}
+
+message OwnerReference {
+  optional string apiVersion = 5;
+
+  optional string kind = 1;
+
+  optional string name = 3;
+
+  optional string uid = 4;
+
+  optional bool controller = 6;
+
+  optional bool blockOwnerDeletion = 7;
+}
+
+message PartialObjectMetadata {
+  optional ObjectMeta metadata = 1;
+}
+
+message PartialObjectMetadataList {
+  optional ListMeta metadata = 1;
+
+  repeated PartialObjectMetadata items = 2;
+}
+
+message Patch {
+}
+
+message PatchOptions {
+  repeated string dryRun = 1;
+
+  optional bool force = 2;
+
+  optional string fieldManager = 3;
+
+  optional string fieldValidation = 4;
+}
+
+message Preconditions {
+  optional string uid = 1;
+
+  optional string resourceVersion = 2;
+}
+
+message RootPaths {
+  repeated string paths = 1;
+}
+
+message ServerAddressByClientCIDR {
+  optional string clientCIDR = 1;
+
+  optional string serverAddress = 2;
+}
+
+message ShardInfo {
+  optional string selector = 1;
+}
+
+message Status {
+  optional ListMeta metadata = 1;
+
+  optional string status = 2;
+
+  optional string message = 3;
+
+  optional string reason = 4;
+
+  optional StatusDetails details = 5;
+
+  optional int32 code = 6;
+}
+
+message StatusCause {
+  optional string reason = 1;
+
+  optional string message = 2;
+
+  optional string field = 3;
+}
+
+message StatusDetails {
+  optional string name = 1;
+
+  optional string group = 2;
+
+  optional string kind = 3;
+
+  optional string uid = 6;
+
+  repeated StatusCause causes = 4;
+
+  optional int32 retryAfterSeconds = 5;
+}
+
+message TableOptions {
+  optional string includeObject = 1;
+}
+
+message Time {
+  optional int64 seconds = 1;
+
+  optional int32 nanos = 2;
+}
+
+message Timestamp {
+  optional int64 seconds = 1;
+
+  optional int32 nanos = 2;
+}
+
+message TypeMeta {
+  optional string kind = 1;
+
+  optional string apiVersion = 2;
+}
+
+message UpdateOptions {
+  repeated string dryRun = 1;
+
+  optional string fieldManager = 2;
+
+  optional string fieldValidation = 3;
+}
+
+message Verbs {
+
+  repeated string items = 1;
+}
+
+message WatchEvent {
+  optional string type = 1;
+
+  optional .k8s.io.apimachinery.pkg.runtime.RawExtension object = 2;
+}

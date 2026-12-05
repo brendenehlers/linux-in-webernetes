@@ -17,17 +17,33 @@ Open http://localhost:5173. `?desktops=N` sets how many desktop pods start
 desktop takes another 30 to 60 seconds to paint. Needs JSPI: Chrome or Edge
 137+, Firefox 153+, Safari 27+.
 
-The terminal at the bottom runs kubectl (`k` works too) against the cluster:
+The terminal at the bottom is bash in a separate Linux VM with Alpine's
+kubectl (`k` works too, with completion), pointed at the cluster:
 
 ```sh
 kubectl get pods -A -o wide
 kubectl run xfce-2 --image=unkernel/xfce:4.20
 kubectl exec xfce-1 -- sh -c 'uname -a; free -m'
-kubectl describe pod xfce-1
+kubectl create deployment web --image=busybox --replicas=2 -- sleep 3600
+kubectl get all -w
 kubectl delete pod xfce-2
 ```
 
-`kubectl help` lists the rest. Tab completes commands, types and pod names.
+## How kubectl reaches the cluster
+
+webernetes has no HTTP API server, so `src/apiserver.ts` serves one: the
+Kubernetes REST paths for pods, services, nodes, namespaces, events,
+deployments, replicasets and endpointslices, mapped onto the webernetes
+client. It serves discovery, tables for `kubectl get`, watches, a minimal
+OpenAPI for apply's field validation, protobuf request bodies
+(`src/protobuf.ts`, with the upstream schemas in `src/proto/`) and
+`kubectl exec` over WebSocket. Not there: `logs`, `port-forward`,
+interactive `exec -it`, server-side apply and other resource types.
+
+The kubectl VM runs on the page's thread, not in a worker, because its
+network is a JavaScript object: `src/http-server.ts` answers its TCP
+connections to `kubernetes` with HTTP/1.1 and WebSocket. Its disk is in
+IndexedDB, so kubectl is installed once.
 
 ## How a desktop pod works
 
@@ -40,8 +56,9 @@ port 6080 (`GET /frame`, `GET /status`, `POST /input`), and the page talks to
 it only through `cluster.fetch()`. The readiness probe and `kubectl exec` run
 in the guest.
 
-Alpine's mirrors send no CORS headers, so pods fetch packages through
-`/apk-mirror`, which `vite.config.ts` proxies to `dl-cdn.alpinelinux.org`.
+Alpine's mirrors send no CORS headers, so pods and the kubectl VM fetch
+packages through `/apk-mirror`, which `vite.config.ts` proxies to
+`dl-cdn.alpinelinux.org`.
 Hosting elsewhere needs that rewrite plus the
 `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` headers.
 
@@ -52,7 +69,10 @@ Hosting elsewhere needs that rewrite plus the
 | `src/xfce-image.ts` | The image: kernel, disk, install, screen server, exec |
 | `src/protocol.ts` | The HTTP contract between a desktop pod and its viewer |
 | `src/cluster.ts` | Cluster start, pod manifests, the desktop client |
-| `src/kubectl.ts` | The kubectl subset the terminal runs |
-| `src/terminal.ts` | The xterm.js shell: line editing, history, completion |
+| `src/apiserver.ts` | The Kubernetes REST API over the webernetes client |
+| `src/protobuf.ts`, `src/proto/` | Decoding kubectl's protobuf request bodies |
+| `src/http-server.ts` | HTTP/1.1 and WebSocket on the kubectl VM's TCP connections |
+| `src/kubectl-vm.ts` | The Linux VM with kubectl, its install and kubeconfig |
+| `src/terminal.ts` | xterm.js on a bash pty in that VM |
 | `src/main.ts` | Node columns, pod cards, the desktop viewer |
 | `spike/` | The Node spike that first booted Xfce on unkernel's framebuffer |
