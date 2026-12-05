@@ -36,9 +36,13 @@ Kubernetes REST paths for pods, services, nodes, namespaces, events,
 deployments, replicasets and endpointslices, mapped onto the webernetes
 client. It serves discovery, tables for `kubectl get`, watches, a minimal
 OpenAPI for apply's field validation, protobuf request bodies
-(`src/protobuf.ts`, with the upstream schemas in `src/proto/`) and
-`kubectl exec` over WebSocket. Not there: `logs`, `port-forward`,
-interactive `exec -it`, server-side apply and other resource types.
+(`src/protobuf.ts`, with the upstream schemas in `src/proto/`),
+`kubectl exec` over WebSocket, and `kubectl logs` (with `-f` and `--tail`)
+from the output webernetes keeps on each container (`src/container-logs.ts`).
+Logs show stdout then stderr, since webernetes keeps them apart, and
+`--previous` finds nothing after a restart because webernetes keeps one dead
+container per pod. Not there: `port-forward`, interactive `exec -it`,
+server-side apply and other resource types.
 
 The kubectl VM runs on the page's thread, not in a worker, because its
 network is a JavaScript object: `src/http-server.ts` answers its TCP
@@ -70,6 +74,7 @@ Hosting elsewhere needs that rewrite plus the
 | `src/protocol.ts` | The HTTP contract between a desktop pod and its viewer |
 | `src/cluster.ts` | Cluster start, pod manifests, the desktop client |
 | `src/apiserver.ts` | The Kubernetes REST API over the webernetes client |
+| `src/container-logs.ts` | Reading a container's output out of webernetes |
 | `src/protobuf.ts`, `src/proto/` | Decoding kubectl's protobuf request bodies |
 | `src/http-server.ts` | HTTP/1.1 and WebSocket on the kubectl VM's TCP connections |
 | `src/kubectl-vm.ts` | The Linux VM with kubectl, its install and kubeconfig |

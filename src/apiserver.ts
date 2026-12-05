@@ -1,5 +1,6 @@
 import * as w8s from "@ngrok/webernetes";
 import type { HttpReply, HttpRequest, WebSocketPeer } from "./http-server.ts";
+import { containerOutput } from "./container-logs.ts";
 import { decodeProtobuf, isProtobuf } from "./protobuf.ts";
 
 type Obj = { metadata?: w8s.V1ObjectMeta; kind?: string; apiVersion?: string };
@@ -22,7 +23,7 @@ const age = (o: Obj): string => humanAge(o.metadata?.creationTimestamp);
 const RESOURCES: Resource[] = [
 	{
 		name: "pods", singular: "pod", kind: "Pod", group: "", namespaced: true, shortNames: ["po"],
-		client: (api) => api.corev1, subresources: ["exec", "status"],
+		client: (api) => api.corev1, subresources: ["exec", "log", "status"],
 		columns: [
 			["Ready", (p: w8s.V1Pod) => `${(p.status?.containerStatuses ?? []).filter((c) => c.ready).length}/${p.spec?.containers.length ?? 0}`],
 			["Status", podStatus],
@@ -168,6 +169,7 @@ async function route(cluster: w8s.Cluster, req: HttpRequest): Promise<HttpReply>
 	const target = parseTarget(group, gv[2].split("/").map(decodeURIComponent));
 	if (!target) return notFound();
 	if (target.subresource === "exec") return exec(cluster, req, target);
+	if (target.subresource === "log") return await logs(cluster, req, target);
 	if (req.method === "GET" && truthy(req.url.searchParams.get("watch"))) return watch(cluster, req, target);
 	return await call(cluster, req, target);
 }
@@ -218,9 +220,9 @@ function resourceList(cluster: w8s.Cluster, group: string) {
 			},
 			...r.subresources.map((s) => ({
 				name: `${r.name}/${s}`, singularName: "", namespaced: r.namespaced,
-				kind: s === "scale" ? "Scale" : s === "exec" ? "PodExecOptions" : r.kind,
+				kind: s === "scale" ? "Scale" : s === "exec" ? "PodExecOptions" : s === "log" ? "Pod" : r.kind,
 				...(s === "scale" && { group: "autoscaling", version: "v1" }),
-				verbs: s === "exec" ? ["create", "get"] : ["get", "patch", "update"],
+				verbs: s === "exec" ? ["create", "get"] : s === "log" ? ["get"] : ["get", "patch", "update"],
 			})),
 		];
 	});
@@ -307,6 +309,50 @@ function watch(cluster: w8s.Cluster, req: HttpRequest, t: Target): HttpReply {
 	req.signal.addEventListener("abort", end);
 	if (timeout > 0) setTimeout(end, timeout * 1000);
 	return { kind: "stream", status: 200, contentType: "application/json", chunks: lines };
+}
+
+const LOG_POLL_MS = 500;
+
+/**
+ * A container's stdout, then its stderr: webernetes keeps the two apart, so
+ * how they interleaved is lost. `follow` polls for what was added until the
+ * container stops or kubectl hangs up.
+ */
+async function logs(cluster: w8s.Cluster, req: HttpRequest, t: Target): Promise<HttpReply> {
+	const pod = await cluster.api.corev1.readNamespacedPod({ name: t.name ?? "", namespace: t.namespace ?? "default" });
+	const q = req.url.searchParams;
+	const names = pod.spec?.containers.map((c) => c.name) ?? [];
+	const name = q.get("container") ?? (names.length === 1 ? names[0] : undefined);
+	if (!name || !names.includes(name)) {
+		return statusReply(status(400, "BadRequest", `a container name must be specified for pod ${pod.metadata?.name}, choose one of: [${names.join(" ")}]`));
+	}
+	const previous = truthy(q.get("previous"));
+	const read = () => containerOutput(cluster, pod.metadata?.uid ?? "", name, previous);
+	const first = read();
+	if (!first) {
+		return statusReply(status(400, "BadRequest", previous
+			? `previous terminated container "${name}" in pod "${pod.metadata?.name}" not found`
+			: `container "${name}" in pod "${pod.metadata?.name}" is waiting to start`));
+	}
+	const tail = Number(q.get("tailLines") ?? -1);
+	const text = first.stdout + first.stderr;
+	const shown = tail < 0 ? text : tail === 0 ? "" : text.split(/(?<=\n)/).slice(-tail).join("");
+	if (!truthy(q.get("follow")) || !first.running) return { kind: "body", status: 200, contentType: "text/plain", body: shown };
+
+	async function* follow(): AsyncGenerator<string> {
+		if (shown) yield shown;
+		let [out, err] = [first!.stdout.length, first!.stderr.length];
+		for (;;) {
+			await new Promise((r) => setTimeout(r, LOG_POLL_MS));
+			const now = read();
+			if (!now || req.signal.aborted) return;
+			const added = now.stdout.slice(out) + now.stderr.slice(err);
+			[out, err] = [now.stdout.length, now.stderr.length];
+			if (added) yield added;
+			if (!now.running) return;
+		}
+	}
+	return { kind: "stream", status: 200, contentType: "text/plain", chunks: follow() };
 }
 
 function exec(cluster: w8s.Cluster, req: HttpRequest, t: Target): HttpReply {
