@@ -1,0 +1,84 @@
+# A homepage served by nginx, and an ngrok agent that puts it on a public URL.
+# The agent reaches ngrok through the pod's HTTP proxy, 169.254.1.1:3128.
+#
+#   envsubst '$NGROK_ACCESS_TOKEN' < /examples/ngrok-homepage.yaml | kubectl apply -f -
+#   kubectl logs deploy/ngrok | grep -o 'url=.*'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: homepage
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: homepage }
+  template:
+    metadata:
+      labels: { app: homepage }
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:alpine
+          ports:
+            - containerPort: 80
+          command: ["sh", "-c"]
+          args:
+            - |
+              cat > /usr/share/nginx/html/index.html <<'EOF'
+              <!doctype html>
+              <html lang="en">
+              <head>
+                <meta charset="utf-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1">
+                <title>Hello from a browser tab</title>
+                <style>
+                  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0a0d12; color: #d6dde8; font: 16px/1.5 system-ui, sans-serif; }
+                  main { max-width: 36rem; padding: 2rem; }
+                  h1 { color: #22d3ee; font-size: 2rem; margin: 0 0 1rem; }
+                  code { color: #3fb950; }
+                </style>
+              </head>
+              <body>
+                <main>
+                  <h1>Hello from a browser tab</h1>
+                  <p>This page is served by <code>nginx:alpine</code>, running as a real container in a Linux VM inside a Kubernetes cluster that lives in someone's browser tab.</p>
+                  <p>You reached it through an ngrok tunnel whose agent runs in another pod of the same cluster.</p>
+                </main>
+              </body>
+              </html>
+              EOF
+              exec nginx -g 'daemon off;'
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: homepage
+spec:
+  selector: { app: homepage }
+  ports:
+    - port: 80
+      targetPort: 80
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ngrok
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: ngrok }
+  template:
+    metadata:
+      labels: { app: ngrok }
+    spec:
+      containers:
+        - name: ngrok
+          image: ngrok/ngrok:latest
+          # The agent takes its proxy from its config file, not the environment.
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              printf 'version: 3\nagent:\n  proxy_url: http://169.254.1.1:3128\n' > /var/lib/ngrok/proxy.yml
+              exec ngrok http http://homepage:80 --log stdout --config /var/lib/ngrok/ngrok.yml,/var/lib/ngrok/proxy.yml
+          env:
+            - name: NGROK_AUTHTOKEN
+              value: "$NGROK_ACCESS_TOKEN"

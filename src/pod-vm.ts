@@ -2,6 +2,7 @@ import type * as w8s from "@ngrok/webernetes";
 import { createKernel, dataDiskInfo, resetDataDisk, type Subprocess, type VsockListener, type WorkerKernel } from "unkernel";
 import { APK_REPOSITORIES, DiskImage, distroUrl, netSpec } from "./disk-image.ts";
 import { openLayer, scanWhiteouts, type PulledImage } from "./oci.ts";
+import { EGRESS_PATH } from "./protocol.ts";
 
 /**
  * One unkernel VM per pod, shared by the pod's containers. The pod's network
@@ -10,6 +11,7 @@ import { openLayer, scanWhiteouts, type PulledImage } from "./oci.ts";
  *
  *   inbound   cluster → listenTcp(port) → vsock → socat in the VM → podIP:port
  *   outbound  container → clusterIP:port → socat on the VM's loopback → vsock → connectTcp
+ *   egress    container → 169.254.1.1:3128 → socat in the VM → vsock → WebSocket → the dev server's CONNECT proxy
  *
  * Each container runs from an overlay of its image's extracted layers, in
  * its own mount, UTS, IPC and PID namespaces (unshare --root).
@@ -22,6 +24,10 @@ const SERVICE_SYNC_MS = 5000;
 /** vsock ports on the host side: inbound forwarders are this plus the container port; Service proxies count up from OUTBOUND_VPORT. */
 const INBOUND_VPORT = 0x10000;
 const OUTBOUND_VPORT = 0x20000;
+const EGRESS_VPORT = 0x30000;
+/** The VM's end of the veth, the pod's gateway, where an HTTP CONNECT proxy leads out of the cluster. */
+const GATEWAY = "169.254.1.1";
+const EGRESS_PROXY_PORT = 3128;
 
 const BASE_DISK = new DiskImage("ctr", "container runtime", `set -e
 ${APK_REPOSITORIES}
@@ -72,6 +78,7 @@ export class PodVm {
 	private readonly inbound = new Map<number, Promise<Subprocess>>();
 	private readonly outbound = new Map<string, { proxy: Subprocess; listener: VsockListener }>();
 	private nextVport = OUTBOUND_VPORT;
+	private egress: VsockListener | undefined;
 	private hosts = "";
 	private stopped = false;
 	private vm: WorkerKernel | undefined;
@@ -123,11 +130,18 @@ nsenter --net=${NETNS} sh -c 'echo $$ > /run/netns/pid; exec sleep 1000' &
 while [ ! -s /run/netns/pid ]; do sleep 0.05; done
 ip link set "$peer" netns "$(cat /run/netns/pid)"
 kill $!
-ip addr add 169.254.1.1/32 dev h0
+ip addr add ${GATEWAY}/32 dev h0
 ip link set h0 up
 ip route add ${this.ip}/32 dev h0
-nsenter --net=${NETNS} sh -c "ip link set lo up && ip link set $peer name eth0 && ip addr add ${this.ip}/32 dev eth0 && ip link set eth0 up && ip route add 169.254.1.1 dev eth0 && ip route add default via 169.254.1.1 dev eth0"`);
+nsenter --net=${NETNS} sh -c "ip link set lo up && ip link set $peer name eth0 && ip addr add ${this.ip}/32 dev eth0 && ip link set eth0 up && ip route add ${GATEWAY} dev eth0 && ip route add default via ${GATEWAY} dev eth0"`);
 		this.log(`VM up in ${((performance.now() - started) / 1000).toFixed(1)}s at ${this.ip}`);
+		this.egress = vsock(vm).listen(EGRESS_VPORT, (conn) => {
+			void openWebSocket(EGRESS_PATH).then(
+				(ws) => bridge(conn, ws),
+				() => conn.reset(),
+			);
+		});
+		await this.daemon(`exec socat TCP-LISTEN:${EGRESS_PROXY_PORT},bind=${GATEWAY},reuseaddr,fork VSOCK-CONNECT:2:${EGRESS_VPORT}`);
 		await this.syncServices();
 		void this.serviceLoop();
 		return vm;
@@ -373,6 +387,7 @@ exec nsenter --net=${NETNS} unshare --mount --uts --ipc --pid --fork --kill-chil
 		this.stopped = true;
 		if (pods.get(this.uid) === this) pods.delete(this.uid);
 		for (const { listener } of this.outbound.values()) listener.close();
+		this.egress?.close();
 		const vm = this.vm;
 		this.vm = undefined;
 		if (vm) {
@@ -389,8 +404,13 @@ exec nsenter --net=${NETNS} unshare --mount --uts --ipc --pid --fork --kill-chil
 		user: string,
 		security: { runAsUser?: number; runAsGroup?: number } | undefined,
 	): Promise<{ uid: number; gid: number; home: string }> {
+		// Symlinks resolve inside the container's root: a Nix image links /etc/passwd into /nix/store.
 		const read = async (file: string) =>
-			(await this.sh(`cat ${root}/etc/${file} 2>/dev/null || true`)).split("\n").map((l) => l.split(":"));
+			(await this.sh(`f=/etc/${file}; n=0
+while [ -L ${q(root)}"$f" ] && [ $n -lt 16 ]; do
+	t=$(readlink ${q(root)}"$f"); case "$t" in /*) f="$t" ;; *) f="$(dirname "$f")/$t" ;; esac; n=$((n + 1))
+done
+cat ${q(root)}"$f" 2>/dev/null || true`)).split("\n").map((l) => l.split(":"));
 		const passwd = await read("passwd");
 		const [name = "", group = ""] = user.split(":");
 		let entry = name === "" ? passwd.find((p) => p[2] === "0") : passwd.find((p) => p[0] === name || p[2] === name);
@@ -440,6 +460,37 @@ async function bridge(a: Duplex, b: Duplex): Promise<void> {
 	]);
 	a.close();
 	b.close();
+}
+
+/** A WebSocket to the page's origin as a byte stream. It has no half-close: either side ending closes both. */
+function openWebSocket(path: string): Promise<Duplex> {
+	const ws = new WebSocket(new URL(path, location.href.replace(/^http/, "ws")));
+	ws.binaryType = "arraybuffer";
+	return new Promise((resolve, reject) => {
+		ws.onerror = () => reject(new Error(`WebSocket to ${path} failed`));
+		ws.onopen = () => {
+			const readable = new ReadableStream<Uint8Array>({
+				start(c) {
+					ws.onmessage = (e: MessageEvent<ArrayBuffer>) => c.enqueue(new Uint8Array(e.data));
+					ws.onclose = () => {
+						try {
+							c.close();
+						} catch {
+							// Already cancelled.
+						}
+					};
+				},
+				cancel: () => ws.close(),
+			});
+			// WebSocket.send refuses views of shared memory, which a VM's bytes may be.
+			const writable = new WritableStream<Uint8Array>({
+				write: (chunk) => ws.send(chunk.buffer instanceof ArrayBuffer ? (chunk as Uint8Array<ArrayBuffer>) : new Uint8Array(chunk)),
+				close: () => ws.close(),
+				abort: () => ws.close(),
+			});
+			resolve({ readable, writable, close: () => ws.close() });
+		};
+	});
 }
 
 function vsock(vm: WorkerKernel): NonNullable<WorkerKernel["vsock"]> {

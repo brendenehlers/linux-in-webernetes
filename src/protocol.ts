@@ -33,3 +33,5 @@ export type DesktopInput =
 	| { t: "key"; code: string; down: boolean }
 	| { t: "release" };
 export const REGISTRY_PATH = "/registry";
+/** The WebSocket that carries a pod's proxied connection out of the cluster (see egress-proxy.ts). */
+export const EGRESS_PATH = "/egress";

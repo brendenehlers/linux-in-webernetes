@@ -39,6 +39,19 @@ kubectl exec deploy/web -- ps
 kubectl get pods -o wide -w
 ```
 
+The repo's `examples/` are in the VM at `/examples`.
+`examples/ngrok-homepage.yaml` serves a homepage from nginx and puts it on a
+public URL with an ngrok agent in another pod. With your authtoken in
+`NGROK_ACCESS_TOKEN`:
+
+```sh
+envsubst '$NGROK_ACCESS_TOKEN' < /examples/ngrok-homepage.yaml | kubectl apply -f -
+kubectl logs deploy/ngrok | grep -o 'url=.*'
+```
+
+webernetes has no Secrets, so the token sits in the ngrok pod's spec, where
+`kubectl get pod -o yaml` shows it.
+
 ## Xfce desktops
 
 `?desktops` (http://localhost:5173/?desktops) turns on a second kind of pod:
@@ -123,9 +136,19 @@ on its address and its containers share `localhost`:
   The pod's `/etc/hosts` names every Service
   (`web`, `web.default.svc.cluster.local`), refreshed every 5 seconds.
 
-So pods reach each other through Services and their names, not pod IPs, and
-nothing outside the cluster: there is no NAT to the internet. The VM stops,
-and its disk is removed, once the pod is deleted or has finished.
+So pods reach each other through Services and their names, not pod IPs. The
+VM stops, and its disk is removed, once the pod is deleted or has finished.
+
+There is no NAT to the internet and no DNS for outside names. A pod gets out
+through an HTTP CONNECT proxy at `169.254.1.1:3128`, its gateway, for clients
+that take a proxy (`curl -x http://169.254.1.1:3128 https://example.com`,
+`https_proxy=...`, ngrok's `proxy_url`). socat in the VM carries each
+connection over vsock to the page, the page carries it over a WebSocket to
+`/egress` on the dev server (`egress-proxy.ts`), and the dev server dials the
+host the client named, resolving it there. It only dials public addresses, so
+a pod cannot reach this machine or its LAN, and only the page's own origin can
+open the WebSocket. Only CONNECT is supported, so a plain `http://` request
+through it gets a 405.
 
 ## How a desktop pod works
 
@@ -168,7 +191,8 @@ and `kubectl exec` run in the guest.
 
 Alpine's mirrors send no CORS headers, so the VMs fetch packages through
 `/apk-mirror`, which `vite.config.ts` proxies to `dl-cdn.alpinelinux.org`.
-Hosting elsewhere needs that rewrite and the `/registry/` one, plus the
+Hosting elsewhere needs that rewrite, the `/registry/` one and the `/egress`
+WebSocket, plus the
 `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` headers.
 
 ## Layout
@@ -179,6 +203,8 @@ Hosting elsewhere needs that rewrite and the `/registry/` one, plus the
 | `src/disk-image.ts` | Building and keeping a VM disk image from a setup script, and copying it to a pod's disk |
 | `src/oci.ts` | Pulling images from registries: references, tokens, manifests, cached blobs, layer whiteouts |
 | `src/oci-image.ts` | The image source for real images, and the container they run as |
+| `egress-proxy.ts` | The dev server's way out for pods: the `/egress` WebSocket and the CONNECT proxy behind it |
+| `examples/` | Manifests, copied into the kubectl VM at `/examples` |
 | `src/pod-vm.ts` | A pod's VM: its network namespace, Service proxies, image layout, containers and exec |
 | `src/protocol.ts` | The HTTP contract between a desktop pod and the cluster |
 | `src/screens.ts` | The page's direct line to each running desktop's pixels and input |

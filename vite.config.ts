@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Connect, type Plugin, type ProxyOptions } from "vite";
+import { egressProxy } from "./egress-proxy.ts";
 
 // unkernel runs each pod's kernel in a Web Worker with shared memory, which
 // needs a cross-origin isolated page.
@@ -72,7 +73,7 @@ const registryProxy: Plugin = {
 export default defineConfig({
 	// webernetes is vendored as a submodule and built from source with the app.
 	resolve: { alias: { "@ngrok/webernetes": fileURLToPath(new URL("vendor/webernetes/src/index.ts", import.meta.url)) } },
-	plugins: [registryProxy],
+	plugins: [registryProxy, egressProxy],
 	server: { headers: isolation, proxy },
 	preview: { headers: isolation, proxy },
 	optimizeDeps: { exclude: ["unkernel"] },

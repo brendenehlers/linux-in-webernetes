@@ -10,13 +10,15 @@ const API_ADDRESS = "10.96.0.1";
 /** Written by root at boot; each shell copies it to its user's ~/.kube/config, which kubectl config can then change. */
 const KUBECONFIG = "/etc/kubernetes/admin.conf";
 const RCFILE = "/etc/kubectl.bashrc";
+/** The repo's examples/*.yaml, copied to /examples in the VM at boot. */
+const EXAMPLES = import.meta.glob<string>("../examples/*.yaml", { query: "?raw", import: "default", eager: true });
 
 const SETUP = `set -e
 sed -i 's#https://#http://#' /etc/apk/repositories
 grep -q '/community$' /etc/apk/repositories || sed -n 's#/main$#/community#p' /etc/apk/repositories >> /etc/apk/repositories
-if ! command -v kubectl >/dev/null; then
+if ! command -v kubectl >/dev/null || ! command -v envsubst >/dev/null; then
 	echo "installing kubectl onto this machine's disk"
-	apk add --no-progress kubectl bash bash-completion
+	apk add --no-progress kubectl bash bash-completion gettext-envsubst
 	sync
 fi
 rm -rf /root/.kube/cache /home/*/.kube/cache
@@ -78,6 +80,10 @@ export async function startKubectlVm(cluster: w8s.Cluster, log: (text: string) =
 	}));
 	const end = await setup.ended;
 	if (end.type !== "exit" || end.code !== 0) throw new Error(`kubectl setup failed: ${JSON.stringify(end)}`);
+	await vm.exec("sh", ["-c", "rm -rf /examples && mkdir -p /examples"], { user: "root" });
+	for (const [path, text] of Object.entries(EXAMPLES)) {
+		await vm.exec("sh", ["-c", `cat > /examples/${path.split("/").pop()}`], { user: "root", input: text });
+	}
 	return vm;
 }
 
