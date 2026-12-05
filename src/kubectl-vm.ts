@@ -10,8 +10,8 @@ const API_ADDRESS = "10.96.0.1";
 /** Written by root at boot; each shell copies it to its user's ~/.kube/config, which kubectl config can then change. */
 const KUBECONFIG = "/etc/kubernetes/admin.conf";
 const RCFILE = "/etc/kubectl.bashrc";
-/** The repo's examples/*.yaml, copied to /examples in the VM at boot. */
-const EXAMPLES = import.meta.glob<string>("../examples/*.yaml", { query: "?raw", import: "default", eager: true });
+/** The repo's examples (manifests, and scripts that run them), copied to /examples in the VM at boot. */
+const EXAMPLES = import.meta.glob<string>(["../examples/*.yaml", "../examples/*.sh"], { query: "?raw", import: "default", eager: true });
 
 const SETUP = `set -e
 sed -i 's#https://#http://#' /etc/apk/repositories
@@ -82,7 +82,10 @@ export async function startKubectlVm(cluster: w8s.Cluster, log: (text: string) =
 	if (end.type !== "exit" || end.code !== 0) throw new Error(`kubectl setup failed: ${JSON.stringify(end)}`);
 	await vm.exec("sh", ["-c", "rm -rf /examples && mkdir -p /examples"], { user: "root" });
 	for (const [path, text] of Object.entries(EXAMPLES)) {
-		await vm.exec("sh", ["-c", `cat > /examples/${path.split("/").pop()}`], { user: "root", input: text });
+		const file = `/examples/${path.split("/").pop()}`;
+		// A Windows checkout may have CRLF line endings, which bash cannot run.
+		const input = text.replace(/\r\n/g, "\n");
+		await vm.exec("sh", ["-c", `cat > ${file}${file.endsWith(".sh") ? ` && chmod +x ${file}` : ""}`], { user: "root", input });
 	}
 	return vm;
 }

@@ -41,7 +41,9 @@ kubectl get pods -o wide -w
 
 The repo's `examples/` are in the VM at `/examples`.
 `examples/ngrok-homepage.yaml` serves a homepage from nginx and puts it on a
-public URL with an ngrok agent in another pod. With your authtoken in
+public URL with an ngrok agent in another pod. `/examples/ngrok-homepage.sh`
+asks for your authtoken, applies it, and prints the URL once the agent is
+online (or the agent's error). By hand, with the token in
 `NGROK_ACCESS_TOKEN`:
 
 ```sh
@@ -213,7 +215,7 @@ server at `/wisp/`, plus the
 | `src/oci.ts` | Pulling images from registries: references, tokens, manifests, cached blobs, layer whiteouts |
 | `src/oci-image.ts` | The image source for real images, and the container they run as |
 | `wisp-server.ts` | The Wisp server the VMs reach the internet through |
-| `examples/` | Manifests, copied into the kubectl VM at `/examples` |
+| `examples/` | Manifests and scripts that run them, copied into the kubectl VM at `/examples` |
 | `src/pod-vm.ts` | A pod's VM: its network namespace, Service proxies, image layout, containers and exec |
 | `src/protocol.ts` | The HTTP contract between a desktop pod and the cluster |
 | `src/screens.ts` | The page's direct line to each running desktop's pixels and input |
