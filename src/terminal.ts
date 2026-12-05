@@ -32,6 +32,8 @@ export function mountShell(el: HTMLElement, cluster: w8s.Cluster): Shell {
 	fit.fit();
 	new ResizeObserver(() => fit.fit()).observe(el);
 
+	term.attachCustomKeyEventHandler((e) => clipboardKey(term, e));
+
 	let pty: Pty | undefined;
 	term.onData((data) => void pty?.write(data));
 	term.onResize(({ cols, rows }) => pty?.resize(cols, rows));
@@ -52,4 +54,24 @@ export function mountShell(el: HTMLElement, cluster: w8s.Cluster): Shell {
 	);
 
 	return { term, blur: () => term.blur() };
+}
+
+/**
+ * Windows Terminal's keys: ctrl + c copies when text is selected and is
+ * SIGINT otherwise, ctrl + shift + c always copies, and ctrl + v or
+ * ctrl + shift + v pastes. Returning false keeps a key from the shell; for a
+ * paste that lets the browser's paste event reach xterm, which writes the
+ * text (bracketed when bash asks for it).
+ */
+function clipboardKey(term: Terminal, e: KeyboardEvent): boolean {
+	if (e.type !== "keydown" || !e.ctrlKey || e.altKey || e.metaKey) return true;
+	const key = e.key.toLowerCase();
+	if (key === "v") return false;
+	if (key !== "c" || !(e.shiftKey || term.hasSelection())) return true;
+	e.preventDefault();
+	if (term.hasSelection()) {
+		void navigator.clipboard.writeText(term.getSelection()).catch(() => {});
+		if (!e.shiftKey) term.clearSelection();
+	}
+	return false;
 }
