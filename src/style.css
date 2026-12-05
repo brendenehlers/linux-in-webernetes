@@ -61,7 +61,6 @@ button:disabled { color: var(--faint); cursor: default; }
 	padding: 8px 12px 8px 16px; background: var(--surface); border-bottom: 1px solid var(--line);
 }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.brand-mark { flex: none; width: 14px; height: 14px; border: 2px solid var(--accent); border-radius: 3px; box-shadow: inset 0 0 0 2px var(--surface), inset 0 0 0 7px var(--accent); }
 .brand-name { font-weight: 600; letter-spacing: 0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .deploy { display: flex; align-items: center; gap: 10px; margin-left: auto; color: var(--muted); }
 .stepper { display: inline-flex; align-items: center; border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; }
