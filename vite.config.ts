@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig, type ProxyOptions } from "vite";
 
 // unkernel runs each pod's kernel in a Web Worker with shared memory, which
@@ -18,6 +19,8 @@ const proxy: Record<string, ProxyOptions> = {
 };
 
 export default defineConfig({
+	// webernetes is vendored as a submodule and built from source with the app.
+	resolve: { alias: { "@ngrok/webernetes": fileURLToPath(new URL("vendor/webernetes/src/index.ts", import.meta.url)) } },
 	server: { headers: isolation, proxy },
 	preview: { headers: isolation, proxy },
 	optimizeDeps: { exclude: ["unkernel"] },

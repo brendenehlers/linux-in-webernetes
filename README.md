@@ -8,9 +8,14 @@ desktop.
 ## Run it
 
 ```sh
+git submodule update --init
 npm install
 npm run dev
 ```
+
+webernetes is vendored as a git submodule in `vendor/webernetes`, on the
+branch `linux-in-webernetes`, and built from source with the app: Vite and
+TypeScript resolve `@ngrok/webernetes` to its `src/index.ts`.
 
 Open http://localhost:5173. The desktops are the replicas of the Deployment
 `xfce`; `?desktops=N` sets how many it starts with (default 1), and the
@@ -126,4 +131,5 @@ Hosting elsewhere needs that rewrite plus the
 | `src/terminal.ts` | xterm.js on a bash pty in that VM |
 | `src/main.ts` | The node wall, the Deployment and events strip, the focus view, the terminal drawer |
 | `src/style.css` | The page's palette and layout |
+| `vendor/webernetes/` | webernetes, vendored as a git submodule |
 | `spike/` | The Node spike that first booted Xfce on unkernel's framebuffer |

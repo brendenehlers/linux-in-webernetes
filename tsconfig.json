@@ -4,13 +4,13 @@
 		"module": "esnext",
 		"moduleResolution": "bundler",
 		"lib": ["esnext", "dom", "dom.iterable"],
-		"types": ["vite/client"],
+		"types": ["vite/client", "node"],
 		"strict": true,
 		"noEmit": true,
 		"allowImportingTsExtensions": true,
 		"skipLibCheck": true,
 		"isolatedModules": true,
-		"verbatimModuleSyntax": true
+		"paths": { "@ngrok/webernetes": ["./vendor/webernetes/src/index.ts"] }
 	},
 	"include": ["src", "vite.config.ts"]
 }

@@ -1,0 +1,3 @@
+[submodule "vendor/webernetes"]
+	path = vendor/webernetes
+	url = https://github.com/ngrok/webernetes.git
