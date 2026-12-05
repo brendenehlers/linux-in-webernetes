@@ -1,13 +1,14 @@
 import type * as w8s from "@ngrok/webernetes";
 import { checkSupport } from "unkernel";
 import { DESKTOPS, DesktopClient, createDesktops, isDesktopImage, scaleDesktops, startCluster } from "./cluster.ts";
-import { DESKTOP_VM, type DesktopInput, type DesktopStatus } from "./protocol.ts";
+import type { DesktopInput, DesktopPhase } from "./protocol.ts";
 import { screens, type DesktopScreen } from "./screens.ts";
 import { mountShell, type Shell } from "./terminal.ts";
 
 const STATUS_INTERVAL_MS = 1000;
 const THUMBNAIL_INTERVAL_MS = 250;
 const MAX_EVENTS = 40;
+const MAX_REPLICA_DOTS = 12;
 const UNSCHEDULED = "";
 
 const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
@@ -28,8 +29,6 @@ interface DesktopView {
 	tile: HTMLElement;
 	state: { label: string; tone: Tone };
 	client: DesktopClient | undefined;
-	/** Until the pod's screen is up, what it reports over the pod network. */
-	status: DesktopStatus | undefined;
 	busy: boolean;
 	lastPoll: number;
 	/** The pod's screen as last drawn: its frameSeq, when, and the pixels (reused for each frame). */
@@ -44,7 +43,6 @@ interface NodePanel {
 	el: HTMLElement;
 	desktops: HTMLElement;
 	others: HTMLElement;
-	meta: HTMLElement;
 	ready: HTMLElement;
 }
 
@@ -53,18 +51,17 @@ const otherPods = new Map<string, { chip: HTMLElement; nodeName: string }>();
 const nodes = new Map<string, NodePanel>();
 const events = new Map<string, { event: w8s.CoreV1Event; count: number; at: number }>();
 let focused: DesktopView | undefined;
+let unreadEvents = false;
 let shell: Shell | undefined;
 
 const wall = $<HTMLElement>("#wall");
 const focusView = $<HTMLElement>("#focus");
 const focusScreen = $<HTMLCanvasElement>("#focus-screen");
-const summary = $<HTMLElement>("#cluster-summary");
 
 async function main(): Promise<void> {
 	const support = await checkSupport();
 	if (!crossOriginIsolated || !support.ok) {
-		summary.textContent = "unsupported browser";
-		wall.append(el("p", "hint", [...(crossOriginIsolated ? [] : ["The page is not cross-origin isolated."]), ...support.problems].join(" ")));
+		wall.append(el("p", "hint", ["Unsupported browser.", ...(crossOriginIsolated ? [] : ["The page is not cross-origin isolated."]), ...support.problems].join(" ")));
 		return;
 	}
 	const cluster = await startCluster();
@@ -103,14 +100,13 @@ function nodePanel(name: string): NodePanel {
 	section.dataset.node = name;
 	const head = el("div", "node-head");
 	const ready = el("span", "dot tone-muted");
-	const meta = el("span", "node-meta");
-	head.append(ready, el("span", "node-name", name === UNSCHEDULED ? "unscheduled" : name), meta);
+	head.append(ready, el("span", "node-name", name === UNSCHEDULED ? "unscheduled" : name));
 	const body = el("div", "node-body");
 	const desktops = el("div", "desktops");
 	const others = el("div", "others");
-	body.append(desktops, others, el("div", "node-empty", "no pods"));
+	body.append(desktops, others);
 	section.append(head, body);
-	const panel = { el: section, desktops, others, meta, ready };
+	const panel = { el: section, desktops, others, ready };
 	nodes.set(name, panel);
 	// Unscheduled first, then nodes by name.
 	const after = [...nodes.keys()].filter((n) => n !== UNSCHEDULED && n > name).sort()[0];
@@ -131,22 +127,8 @@ function onNode(type: string, node: w8s.V1Node): void {
 	const ready = node.status?.conditions?.find((c) => c.type === "Ready")?.status === "True";
 	panel.ready.className = `dot ${ready ? "tone-ok" : "tone-bad"}`;
 	panel.ready.title = ready ? "Ready" : "NotReady";
-	updateNodeMeta();
 }
 
-function updateNodeMeta(): void {
-	for (const [name, panel] of nodes) {
-		const n = [...views.values()].filter((v) => v.nodeName === name).length;
-		const others = [...otherPods.values()].filter((p) => p.nodeName === name).length;
-		const gib = (n * DESKTOP_VM.memoryMiB) / 1024;
-		panel.meta.textContent = [
-			n ? `${n} desktop${n > 1 ? "s" : ""} · ${n * DESKTOP_VM.cpus} vCPU · ${gib % 1 ? gib.toFixed(1) : gib} GiB` : "",
-			others ? `${others} other` : "",
-		].filter(Boolean).join(" · ");
-	}
-	const nodeCount = [...nodes.keys()].filter((n) => n !== UNSCHEDULED).length;
-	summary.textContent = `${nodeCount} nodes · ${views.size + otherPods.size} pods`;
-}
 
 
 function podState(pod: w8s.V1Pod): { label: string; tone: Tone } {
@@ -177,13 +159,12 @@ function onPod(cluster: w8s.Cluster, type: string, pod: w8s.V1Pod): void {
 		view.tile.remove();
 		views.delete(uid);
 		if (focused === view) closeFocus();
-		updateNodeMeta();
 		return;
 	}
 	if (!view) {
 		view = {
 			uid, name: pod.metadata!.name!, namespace: pod.metadata!.namespace ?? "default", nodeName: UNSCHEDULED,
-			tile: el("article"), state: podState(pod), client: undefined, status: undefined, busy: false, lastPoll: 0,
+			tile: el("article"), state: podState(pod), client: undefined, busy: false, lastPoll: 0,
 			drawn: -1, lastDraw: 0, pixels: undefined, painted: false,
 		};
 		view.tile = desktopTile(cluster, view);
@@ -195,13 +176,11 @@ function onPod(cluster: w8s.Cluster, type: string, pod: w8s.V1Pod): void {
 	if (view.tile.parentElement !== panel.desktops) panel.desktops.append(view.tile);
 
 	view.state = podState(pod);
-	const pill = $<HTMLElement>(".pill", view.tile);
-	pill.textContent = view.state.label;
-	pill.className = `pill tone-${view.state.tone}`;
 	const restarts = pod.status?.containerStatuses?.[0]?.restartCount ?? 0;
+	$<HTMLElement>(".dot", view.tile).className = `dot tone-${view.state.tone}`;
+	$<HTMLElement>(".tile-name", view.tile).title = `${view.name} · ${view.state.label}${restarts ? ` · ${restarts} restarts` : ""}`;
 	$<HTMLElement>(".restarts", view.tile).textContent = restarts ? `↻${restarts}` : "";
 	if (focused === view) updateFocusBar();
-	updateNodeMeta();
 }
 
 function onOtherPod(type: string, pod: w8s.V1Pod, uid: string): void {
@@ -209,7 +188,6 @@ function onOtherPod(type: string, pod: w8s.V1Pod, uid: string): void {
 	if (type === "delete") {
 		existing?.chip.remove();
 		otherPods.delete(uid);
-		updateNodeMeta();
 		return;
 	}
 	const chip = existing?.chip ?? el("span", "podchip");
@@ -221,10 +199,9 @@ function onOtherPod(type: string, pod: w8s.V1Pod, uid: string): void {
 	const panel = nodePanel(nodeName);
 	if (chip.parentElement !== panel.others) panel.others.append(chip);
 	otherPods.set(uid, { chip, nodeName });
-	updateNodeMeta();
 }
 
-/** A desktop pod: its screen (opens the focus view), name, state, restarts and delete. */
+/** A desktop pod: its screen (opens the focus view), state, name, restarts and delete. */
 function desktopTile(cluster: w8s.Cluster, view: DesktopView): HTMLElement {
 	const tile = el("article", "tile");
 	const screen = el("button", "screen");
@@ -233,43 +210,51 @@ function desktopTile(cluster: w8s.Cluster, view: DesktopView): HTMLElement {
 	screen.onclick = () => openFocus(view);
 
 	const foot = el("div", "tile-foot");
-	const name = el("span", "tile-name");
-	const cut = view.name.lastIndexOf("-");
-	name.append(el("span", "dim", view.name.slice(0, cut + 1)), el("span", "", view.name.slice(cut + 1)));
-	name.title = view.name;
-	const actions = el("div", "tile-actions");
-	const open = el("button", "", "open");
-	open.onclick = () => openFocus(view);
-	const del = el("button", "", "delete");
-	del.title = "Delete this pod; the deployment replaces it with a fresh desktop";
+	const name = el("span", "tile-name mono", view.name.slice(view.name.lastIndexOf("-") + 1));
+	const del = el("button", "delete");
+	del.setAttribute("aria-label", `Delete ${view.name}`);
+	del.title = "Delete pod (the deployment replaces it)";
+	const disarm = () => {
+		armed = undefined;
+		del.classList.remove("armed");
+	};
 	let armed: ReturnType<typeof setTimeout> | undefined;
 	del.onclick = async () => {
 		if (!armed) {
-			del.textContent = "confirm";
-			del.classList.add("confirm");
-			armed = setTimeout(() => {
-				armed = undefined;
-				del.textContent = "delete";
-				del.classList.remove("confirm");
-			}, 3000);
+			del.classList.add("armed");
+			armed = setTimeout(disarm, 3000);
 			return;
 		}
 		clearTimeout(armed);
 		del.disabled = true;
 		await cluster.api.corev1.deleteNamespacedPod({ name: view.name, namespace: view.namespace }).catch(() => {});
 	};
-	actions.append(open, del);
-	foot.append(name, el("span", "pill"), el("span", "restarts"), actions);
+	foot.append(el("span", "dot tone-muted"), name, el("span", "restarts mono"), del);
 	tile.append(screen, foot);
 	return tile;
 }
 
+const PHASE_WORDS: Record<DesktopPhase, string> = {
+	installing: "preparing",
+	booting: "booting",
+	starting: "starting",
+	running: "starting",
+	failed: "failed",
+	stopping: "stopping",
+};
+
 function statusOverlay(): HTMLElement {
 	const overlay = el("div", "screen-status");
-	overlay.append(el("div", "spinner"), el("div", "status-text", "waiting for the pod"));
+	overlay.append(el("div", "spinner"), el("div", "status-text", "pending"));
 	return overlay;
 }
 
+function setStatus(holder: HTMLElement, word: string, detail = ""): void {
+	const text = holder.querySelector<HTMLElement>(".status-text");
+	if (!text) return;
+	text.textContent = word;
+	text.title = detail;
+}
 
 /**
  * Each animation frame: a running desktop's new pixels go straight from its
@@ -306,7 +291,7 @@ function draw(view: DesktopView, screen: DesktopScreen): void {
 	let canvas = holder.querySelector("canvas");
 	if (!canvas) {
 		holder.prepend((canvas = document.createElement("canvas")));
-		holder.querySelector(".status-text")!.textContent = "VM up · waiting for Xfce to paint";
+		setStatus(holder, "loading xfce", "The VM is up; Xfce takes a minute or two to paint on one emulated CPU.");
 	}
 	if (!view.painted && (view.painted = hasPicture(view.pixels))) holder.querySelector(".screen-status")?.remove();
 	for (const target of view === focused ? [canvas, focusScreen] : [canvas]) {
@@ -338,9 +323,7 @@ function showStatus(view: DesktopView, now: number): void {
 	view.busy = true;
 	view.lastPoll = now;
 	void client.status().then((status) => {
-		view.status = status;
-		const text = holder.querySelector(".status-text");
-		if (text && status) text.textContent = status.detail || status.phase;
+		if (status) setStatus(holder, PHASE_WORDS[status.phase], status.detail);
 	}).finally(() => (view.busy = false));
 }
 
@@ -369,8 +352,8 @@ function updateFocusBar(): void {
 	$<HTMLElement>("#focus-name").textContent = focused.name;
 	$<HTMLElement>("#focus-node").textContent = focused.nodeName || "unscheduled";
 	const state = $<HTMLElement>("#focus-state");
-	state.textContent = focused.state.label;
-	state.className = `pill tone-${focused.state.tone}`;
+	state.className = `dot tone-${focused.state.tone}`;
+	state.title = focused.state.label;
 }
 
 function send(ev: DesktopInput): void {
@@ -384,12 +367,7 @@ function pointer(e: MouseEvent): { x: number; y: number } {
 
 function wireFocus(): void {
 	$<HTMLButtonElement>("#focus-back").onclick = closeFocus;
-	const hint = $<HTMLElement>("#focus-hint");
-	focusScreen.addEventListener("focus", () => (hint.textContent = "keys go to the desktop · click outside to release"));
-	focusScreen.addEventListener("blur", () => {
-		hint.textContent = "click the screen to type into it · esc for the wall";
-		send({ t: "release" });
-	});
+	focusScreen.addEventListener("blur", () => send({ t: "release" }));
 	focusScreen.addEventListener("pointermove", (e) => send({ t: "move", ...pointer(e) }));
 	focusScreen.addEventListener("pointerdown", (e) => {
 		e.preventDefault();
@@ -422,9 +400,12 @@ function onDeployment(type: string, d: w8s.V1Deployment): void {
 	const desired = type === "delete" ? 0 : d.spec?.replicas ?? 0;
 	const ready = type === "delete" ? 0 : d.status?.readyReplicas ?? 0;
 	$<HTMLOutputElement>("#deploy-replicas").textContent = String(desired);
-	const state = $<HTMLElement>("#deploy-ready");
-	state.textContent = `${ready}/${desired} ready`;
-	state.className = `state mono tone-${ready === desired ? "ok" : "warn"}`;
+	const dots = $<HTMLElement>("#deploy-ready");
+	dots.setAttribute("aria-label", `${ready} of ${desired} ready`);
+	dots.title = `${ready}/${desired} ready`;
+	dots.replaceChildren(...(desired > MAX_REPLICA_DOTS
+		? [el("span", `mono tone-${ready === desired ? "ok" : "warn"}`, `${ready}/${desired}`)]
+		: Array.from({ length: desired }, (_, i) => el("span", i < ready ? "replica ready" : "replica"))));
 }
 
 const eventTime = (e: w8s.CoreV1Event) => {
@@ -453,6 +434,7 @@ function onEvent(type: string, e: w8s.CoreV1Event): void {
 	} else {
 		events.set(key, { event: e, count: 1, at: eventTime(e) });
 	}
+	if (type === "add") unreadEvents = true;
 	if (events.size > MAX_EVENTS) {
 		const oldest = [...events].sort((a, b) => a[1].at - b[1].at)[0];
 		if (oldest) events.delete(oldest[0]);
@@ -462,18 +444,20 @@ function onEvent(type: string, e: w8s.CoreV1Event): void {
 
 function renderEvents(): void {
 	const rows = [...events.values()].sort((a, b) => b.at - a.at);
-	const latest = rows[0];
-	$<HTMLElement>("#events-latest").textContent = latest ? `${ago(latest.at)} · ${latest.event.reason} · ${eventObject(latest.event)}` : "none yet";
-	$<HTMLElement>("#events-count").textContent = String(rows.reduce((n, r) => n + r.count, 0));
+	const open = !$<HTMLElement>("#events-panel").hidden;
+	if (open) unreadEvents = false;
+	$<HTMLElement>("#events-unread").hidden = !unreadEvents;
 	const list = $<HTMLOListElement>("#events-list");
-	if ($<HTMLElement>("#events-panel").hidden) return;
+	if (!open) return;
 	list.replaceChildren(...(rows.length ? rows.map(({ event: e, count, at }) => {
 		const li = el("li", "event");
 		const time = el("time", "", ago(at));
 		time.dateTime = new Date(at).toISOString();
 		const reason = el("span", `reason tone-${e.type === "Warning" ? "warn" : "muted"}`, e.reason ?? "");
 		if (count > 1) reason.append(el("span", "repeat", ` ×${count}`));
-		li.append(time, reason, el("span", "object", eventObject(e)), el("span", "message", e.message ?? ""));
+		const head = el("div", "event-head");
+		head.append(reason, el("span", "object", eventObject(e)));
+		li.append(time, head, el("span", "message", e.message ?? ""));
 		return li;
 	}) : [el("li", "events-empty", "No events yet.")]));
 }
@@ -499,13 +483,11 @@ function wireEvents(): void {
 function wireDrawer(): void {
 	const drawer = $<HTMLElement>("#drawer");
 	const toggle = $<HTMLButtonElement>("#drawer-toggle");
-	const set = (open: boolean, focusTerminal = true) => {
+	const set = (open: boolean) => {
 		drawer.classList.toggle("closed", !open);
 		toggle.setAttribute("aria-expanded", String(open));
-		localStorage.setItem("w8s-drawer", open ? "open" : "closed");
-		if (open && focusTerminal) shell?.term.focus();
+		if (open) shell?.term.focus();
 	};
-	set(localStorage.getItem("w8s-drawer") !== "closed", false);
 	toggle.onclick = () => set(drawer.classList.contains("closed"));
 	window.addEventListener("keydown", (e) => {
 		if (e.ctrlKey && (e.code === "Backquote" || e.key === "`") && document.activeElement !== focusScreen) {
@@ -516,7 +498,6 @@ function wireDrawer(): void {
 }
 
 main().catch((err: unknown) => {
-	summary.textContent = "failed";
 	wall.append(el("p", "hint", err instanceof Error ? err.message : String(err)));
 	console.error(err);
 });

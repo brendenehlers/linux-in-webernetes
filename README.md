@@ -14,24 +14,26 @@ npm run dev
 
 Open http://localhost:5173. The desktops are the replicas of the Deployment
 `xfce`; `?desktops=N` sets how many it starts with (default 1), and the
-`−` and `+` stepper in the header scales it, next to its ready count.
+`−` and `+` stepper in the header scales it. The dots beside it are its
+replicas, filled once ready.
 
 The page is a wall of nodes. Each node panel shows its Ready state, a live
 thumbnail of every desktop scheduled on it, and a chip for any other pod (from
 `kubectl run`, say); pods waiting for a node sit in an "unscheduled" panel.
-Until a desktop paints, its tile shows what the pod is doing. Click a tile, or
-`open`, to view that desktop full size and control it: click its screen to give
-it the keyboard, and `← wall` or Esc goes back. A tile's `delete` asks for a
-second click, then deletes the pod, and the Deployment replaces it with a fresh
-desktop. The events strip in the header shows the latest cluster event and
-opens the recent ones, with repeats counted. The first desktop in a
+Until a desktop paints, its tile shows which step it is on (hover for detail).
+Click a tile to view that desktop full size and control it: click its screen to
+give it the keyboard, and `←` or Esc goes back. A tile's `×`, shown on hover,
+asks for a second click, then deletes the pod, and the Deployment replaces it
+with a fresh desktop. The pulse icon in the header opens the recent cluster
+events, with repeats counted; a dot on it marks events you haven't opened. The
+first desktop in a
 browser builds a disk image with Xfce installed, about 65 seconds; every later
 pod starts its session in about 6 to 14 seconds (more when several start at
 once). The desktop takes another minute or two to paint: all of Xfce's startup
 runs on the guest's one emulated CPU. Needs JSPI: Chrome or Edge 137+,
 Firefox 153+, Safari 27+.
 
-The terminal drawer at the bottom (ctrl + ` toggles it) is bash in a separate
+The terminal at the bottom (its bar or ctrl + ` folds it away) is bash in a separate
 Linux VM with Alpine's kubectl (`k` works too, with completion), pointed at the
 cluster:
 
