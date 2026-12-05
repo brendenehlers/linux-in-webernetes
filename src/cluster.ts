@@ -1,6 +1,6 @@
 import * as w8s from "@ngrok/webernetes";
 import { DESKTOP_PORT, type DesktopFrame, type DesktopInput, type DesktopStatus } from "./protocol.ts";
-import { XfceImage } from "./xfce-image.ts";
+import { POD_DISK_PREFIX, XfceImage } from "./xfce-image.ts";
 
 export const NAMESPACE = "default";
 const NODE_PORT_BASE = 30800;
@@ -10,7 +10,26 @@ export interface DesktopRef {
 	nodePort: number;
 }
 
+/**
+ * The cluster lives as long as the page, so every pod disk left in OPFS by an
+ * earlier page belongs to a pod that no longer exists (unkernel keeps data
+ * disks under kwdisk/<name>-<version>).
+ */
+async function collectOrphanDisks(): Promise<number> {
+	const root = await navigator.storage.getDirectory();
+	const dir = await root.getDirectoryHandle("kwdisk").catch(() => undefined);
+	if (!dir) return 0;
+	const names: string[] = [];
+	for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) {
+		if (name.startsWith(POD_DISK_PREFIX)) names.push(name);
+	}
+	for (const name of names) await dir.removeEntry(name, { recursive: true }).catch(() => {});
+	return names.length;
+}
+
 export async function startCluster(): Promise<w8s.Cluster> {
+	const orphans = await collectOrphanDisks();
+	if (orphans) console.info(`removed ${orphans} pod disks left by an earlier page`);
 	const cluster = new w8s.Cluster();
 	cluster.registerImage(XfceImage);
 	await cluster.init();
@@ -49,6 +68,8 @@ export async function addDesktop(cluster: w8s.Cluster, index: number): Promise<D
 			spec: {
 				type: "NodePort",
 				selector: { desktop: name },
+				// The desktop serves its install progress before the readiness probe passes.
+				publishNotReadyAddresses: true,
 				ports: [{ port: DESKTOP_PORT, targetPort: DESKTOP_PORT, nodePort, protocol: "TCP" }],
 			},
 		},

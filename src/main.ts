@@ -240,13 +240,13 @@ function wireViewer(): void {
 		send({ t: "wheel", clicks: e.deltaY < 0 ? 1 : -1 });
 	}, { passive: false });
 	const key = (down: boolean) => (e: KeyboardEvent) => {
-		if (!viewing || document.activeElement !== viewerScreen) return;
+		if (!viewing || e.target instanceof HTMLInputElement) return;
 		e.preventDefault();
 		send({ t: "key", code: e.code, down });
 	};
 	window.addEventListener("keydown", key(true));
 	window.addEventListener("keyup", key(false));
-	viewerScreen.addEventListener("blur", () => viewing && send({ t: "release" }));
+	window.addEventListener("blur", () => viewing && send({ t: "release" }));
 }
 
 main().catch((err: unknown) => {

@@ -27,7 +27,8 @@ fi`;
 
 const FRAME_INTERVAL_MS = 100;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const diskName = (podUid: string) => `w8s-pod-${podUid}`;
+export const POD_DISK_PREFIX = "w8s-pod-";
+const diskName = (podUid: string) => `${POD_DISK_PREFIX}${podUid}`;
 
 /**
  * One Xfce desktop per container: its own unkernel in its own Web Worker,
@@ -76,6 +77,7 @@ export class XfceImage extends w8s.BaseImage {
 			},
 		);
 		const code = await Promise.race([ctx.waitUntilKilled(), exited]);
+		console.info(`[${ctx.pod.name}] container ending (code ${code})`);
 		await this.shutdown(ctx);
 		return code;
 	}
@@ -174,17 +176,25 @@ export class XfceImage extends w8s.BaseImage {
 		const vm = this.vm;
 		this.vm = undefined;
 		this.latest = undefined;
-		this.set("stopping", "powering off", ctx);
+		// The process is already killed here, and a killed ProcessContext throws on output.
+		this.set("stopping", "powering off");
+		const log = (m: string) => console.info(`[${ctx.pod.name}] ${m}`);
 		if (vm) {
 			await vm.exec("sync", [], { user: "root", timeout: 3000 }).catch(() => {});
 			vm.stop();
-			await vm.exited.catch(() => {});
+			await Promise.race([vm.exited.catch(() => {}), sleep(5000)]);
+			log("kernel stopped");
 		}
 		const pod = await ctx.api.corev1
 			.readNamespacedPod({ name: ctx.pod.name, namespace: ctx.pod.namespace })
 			.catch(() => undefined);
 		if (!pod || pod.metadata?.deletionTimestamp || pod.metadata?.uid !== ctx.pod.uid) {
-			await resetDataDisk({ name: diskName(ctx.pod.uid), backend: "opfs" }).catch(() => {});
+			await resetDataDisk({ name: diskName(ctx.pod.uid), backend: "opfs" }).then(
+				() => log("pod deleted, disk removed"),
+				(err: unknown) => console.warn(`[${ctx.pod.name}] disk not removed`, err),
+			);
+		} else {
+			log("container stopped, pod still exists: disk kept for the restart");
 		}
 	}
 }
