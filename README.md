@@ -74,10 +74,19 @@ disk. Three desktops starting at once grew the page's memory by about 80 MiB
 before their VMs booted, where passing the image as a template grew it by
 about 3 GiB. This writes unkernel's OPFS disk layout directly (the comment in
 `src/xfce-disk.ts` describes it), so an unkernel upgrade that changes the
-layout fails there. It serves its screen and input over the pod network on
-port 6080 (`GET /frame`, `GET /status`, `POST /input`), and the page talks to
-it only through `cluster.fetch()`. The readiness probe and `kubectl exec` run
-in the guest.
+layout fails there.
+
+A pod serves its screen and input over the pod network on port 6080
+(`GET /frame` as a JPEG, `GET /status`, `POST /input`), so anything in the
+cluster can view it. The page asks for status that way, but once Xfce is up
+it skips the network for pixels and input: the pod registers its VM's display
+and input devices by pod UID (`src/screens.ts`), and the viewer copies raw
+pixels onto a canvas whenever they change and calls the input devices
+directly. That bypasses webernetes, whose pod network carries only whole text
+bodies, and drops JPEG encoding, base64 and polling. The open viewer redraws on
+every animation frame (68 a second with the pointer moving, about 50 ms from
+input to new pixels); the cards redraw four times a second. The readiness probe
+and `kubectl exec` run in the guest.
 
 Alpine's mirrors send no CORS headers, so pods and the kubectl VM fetch
 packages through `/apk-mirror`, which `vite.config.ts` proxies to
@@ -91,7 +100,8 @@ Hosting elsewhere needs that rewrite plus the
 | --- | --- |
 | `src/xfce-image.ts` | The image: kernel, disk, screen server, exec |
 | `src/xfce-disk.ts` | Building and keeping the disk image with Xfce installed |
-| `src/protocol.ts` | The HTTP contract between a desktop pod and its viewer |
+| `src/protocol.ts` | The HTTP contract between a desktop pod and the cluster |
+| `src/screens.ts` | The page's direct line to each running desktop's pixels and input |
 | `src/cluster.ts` | Cluster start, pod manifests, the desktop client |
 | `src/apiserver.ts` | The Kubernetes REST API over the webernetes client |
 | `src/container-logs.ts` | Reading a container's output out of webernetes |

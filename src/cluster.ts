@@ -1,5 +1,5 @@
 import * as w8s from "@ngrok/webernetes";
-import { DESKTOP_PORT, type DesktopFrame, type DesktopInput, type DesktopStatus } from "./protocol.ts";
+import { DESKTOP_PORT, type DesktopStatus } from "./protocol.ts";
 import { POD_DISK_PREFIX, XfceImage } from "./xfce-image.ts";
 
 export const DESKTOP_IMAGE = `${XfceImage.imageName}:${XfceImage.imageVersion}`;
@@ -68,14 +68,5 @@ export class DesktopClient {
 	async status(): Promise<DesktopStatus | undefined> {
 		const r = await this.cluster.fetch(this.url("/status")).catch(() => undefined);
 		return r && r.status === 200 ? (JSON.parse(r.body) as DesktopStatus) : undefined;
-	}
-
-	async frame(after: number): Promise<DesktopFrame | undefined> {
-		const r = await this.cluster.fetch(this.url(`/frame?after=${after}`)).catch(() => undefined);
-		return r && r.status === 200 ? (JSON.parse(r.body) as DesktopFrame) : undefined;
-	}
-
-	async input(events: DesktopInput[]): Promise<void> {
-		await this.cluster.fetch(this.url("/input"), { method: "POST", body: JSON.stringify(events) }).catch(() => {});
 	}
 }

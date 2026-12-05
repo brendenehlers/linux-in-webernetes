@@ -8,9 +8,9 @@ import {
 	type DesktopPhase,
 	type DesktopStatus,
 } from "./protocol.ts";
+import { screens, type DesktopScreen } from "./screens.ts";
 import { SETUP, distroUrl, netSpec, seedPodDisk } from "./xfce-disk.ts";
 
-const FRAME_INTERVAL_MS = 100;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const POD_DISK_PREFIX = "w8s-pod-";
 const diskName = (podUid: string) => `${POD_DISK_PREFIX}${podUid}`;
@@ -18,7 +18,8 @@ const diskName = (podUid: string) => `${POD_DISK_PREFIX}${podUid}`;
 /**
  * One Xfce desktop per container: its own unkernel in its own Web Worker,
  * its own OPFS disk, and its screen and input served on DESKTOP_PORT through
- * the cluster network. webernetes makes one image instance per container, so
+ * the cluster network, and to the page directly through `screens`.
+ * webernetes makes one image instance per container, so
  * exec probes and `kubectl exec` land on the same instance and run in the
  * same guest.
  */
@@ -30,6 +31,7 @@ export class XfceImage extends w8s.BaseImage {
 	private vm: WorkerKernel | undefined;
 	private status: DesktopStatus = { phase: "booting", detail: "", frameSeq: 0 };
 	private latest: DesktopFrame | undefined;
+	private screen: { podUid: string; screen: DesktopScreen } | undefined;
 
 	override async exec(ctx: w8s.ProcessContext, argv: readonly string[]): Promise<number> {
 		if (argv[0] === "xfce-desktop") return await this.runDesktop(ctx);
@@ -120,38 +122,42 @@ export class XfceImage extends w8s.BaseImage {
 		session.stdout.cancel();
 		session.stderr.cancel();
 		this.set("running", "xfce4-session started", ctx);
-		void this.encodeFrames(vm);
+		const screen: DesktopScreen = {
+			get frameSeq() {
+				return vm.frameSeq;
+			},
+			frame: (out) => vm.frame(out),
+			requestFrame: () => vm.requestFrame(),
+			input: (ev) => {
+				if (vm.evdev) applyInput(vm.evdev, ev);
+			},
+		};
+		this.screen = { podUid: ctx.pod.uid, screen };
+		screens.set(ctx.pod.uid, screen);
 		return vm;
 	}
 
-	private async encodeFrames(vm: WorkerKernel): Promise<void> {
-		const canvas = new OffscreenCanvas(SCREEN.width, SCREEN.height);
-		const g = canvas.getContext("2d")!;
-		let seq = -1;
-		while (this.vm === vm) {
-			await sleep(FRAME_INTERVAL_MS);
-			if (vm.frameSeq === seq) continue;
-			const frame = vm.frame();
-			if (!frame) continue;
-			seq = vm.frameSeq;
-			if (canvas.width !== frame.width || canvas.height !== frame.height) {
-				canvas.width = frame.width;
-				canvas.height = frame.height;
-			}
-			g.putImageData(new ImageData(new Uint8ClampedArray(frame.data), frame.width, frame.height), 0, 0);
-			const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.7 });
-			this.latest = { seq, width: frame.width, height: frame.height, jpeg: await base64(blob) };
-			this.status = { ...this.status, frameSeq: seq };
-		}
+	/** The screen as a JPEG, encoded only when asked for and the pixels changed. */
+	private async jpegFrame(vm: WorkerKernel): Promise<DesktopFrame | undefined> {
+		const frame = await vm.readFrame();
+		if (!frame) return undefined;
+		const seq = vm.frameSeq;
+		if (this.latest?.seq === seq) return this.latest;
+		const canvas = new OffscreenCanvas(frame.width, frame.height);
+		canvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(frame.data), frame.width, frame.height), 0, 0);
+		const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.7 });
+		this.latest = { seq, width: frame.width, height: frame.height, jpeg: await base64(blob) };
+		return this.latest;
 	}
 
 	private async serve(req: w8s.HttpRequest): Promise<w8s.HttpResponse> {
 		const path = req.url.pathname;
-		if (req.method === "GET" && path === "/status") return json(200, this.status);
+		if (req.method === "GET" && path === "/status") return json(200, { ...this.status, frameSeq: this.vm?.frameSeq ?? 0 });
 		if (req.method === "GET" && path === "/frame") {
-			if (!this.latest) return json(503, { error: "no frame yet" });
-			if (req.url.searchParams.get("after") === String(this.latest.seq)) return json(204, null);
-			return json(200, this.latest);
+			const frame = this.vm && this.status.phase === "running" ? await this.jpegFrame(this.vm) : undefined;
+			if (!frame) return json(503, { error: "no frame yet" });
+			if (req.url.searchParams.get("after") === String(frame.seq)) return json(204, null);
+			return json(200, frame);
 		}
 		if (req.method === "POST" && path === "/input") {
 			const evdev = this.vm?.evdev;
@@ -166,6 +172,8 @@ export class XfceImage extends w8s.BaseImage {
 		const vm = this.vm;
 		this.vm = undefined;
 		this.latest = undefined;
+		if (this.screen && screens.get(this.screen.podUid) === this.screen.screen) screens.delete(this.screen.podUid);
+		this.screen = undefined;
 		// The process is already killed here, and a killed ProcessContext throws on output.
 		this.set("stopping", "powering off");
 		const log = (m: string) => console.info(`[${ctx.pod.name}] ${m}`);

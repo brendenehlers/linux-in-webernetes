@@ -1,6 +1,7 @@
-// The HTTP contract between a desktop pod and anything that views it. The
-// viewer only ever reaches a pod through webernetes (a Service and
-// cluster.fetch), so everything crosses as strings.
+// The HTTP contract between a desktop pod and anything in the cluster that
+// views it, over webernetes' pod network, so everything crosses as strings.
+// The page asks for status this way, but takes a running desktop's pixels and
+// sends its input directly (src/screens.ts).
 
 export const DESKTOP_PORT = 6080;
 export const SCREEN = { width: 1280, height: 800 } as const;

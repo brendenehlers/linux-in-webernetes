@@ -2,7 +2,11 @@ import type * as w8s from "@ngrok/webernetes";
 import { checkSupport } from "unkernel";
 import { DesktopClient, createDesktop, isDesktopImage, startCluster } from "./cluster.ts";
 import type { DesktopInput, DesktopStatus } from "./protocol.ts";
+import { screens, type DesktopScreen } from "./screens.ts";
 import { mountShell, type Shell } from "./terminal.ts";
+
+const STATUS_INTERVAL_MS = 1000;
+const THUMBNAIL_INTERVAL_MS = 250;
 
 const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 const statusEl = $<HTMLSpanElement>("#cluster-status");
@@ -10,13 +14,18 @@ const addButton = $<HTMLButtonElement>("#add");
 const nodesEl = $<HTMLElement>("#nodes");
 
 interface DesktopView {
+	uid: string;
 	name: string;
 	card: HTMLElement;
 	client: DesktopClient | undefined;
-	seq: number;
+	/** Until the pod's screen is up, what it reports over the pod network. */
 	status: DesktopStatus | undefined;
 	busy: boolean;
 	lastPoll: number;
+	/** The pod's screen as last drawn: its frameSeq, when, and the pixels (reused for each frame). */
+	drawn: number;
+	lastDraw: number;
+	pixels: ImageData | undefined;
 }
 
 const views = new Map<string, DesktopView>();
@@ -40,7 +49,7 @@ async function main(): Promise<void> {
 	const initial = Number(new URLSearchParams(location.search).get("desktops") ?? 1);
 	for (let i = 0; i < initial; i++) await addDesktop(cluster);
 
-	setInterval(tick, 100);
+	requestAnimationFrame(render);
 	wireViewer();
 }
 
@@ -64,7 +73,10 @@ function onPod(cluster: w8s.Cluster, type: string, pod: w8s.V1Pod): void {
 	}
 	if (!view) {
 		const name = pod.metadata?.namespace === "default" ? pod.metadata.name! : `${pod.metadata?.namespace}/${pod.metadata?.name}`;
-		view = { name, card: podCard(cluster, pod), client: undefined, seq: -1, status: undefined, busy: false, lastPoll: 0 };
+		view = {
+			uid, name, card: podCard(cluster, pod), client: undefined, status: undefined, busy: false, lastPoll: 0,
+			drawn: -1, lastDraw: 0, pixels: undefined,
+		};
 		views.set(uid, view);
 	}
 	if (!view.client && pod.status?.podIP) view.client = new DesktopClient(cluster, pod.status.podIP);
@@ -114,86 +126,87 @@ function setBadge(card: HTMLElement, sel: string, text: string, tone: "ok" | "wa
 	el.className = `badge ${sel.slice(1)} ${tone}`;
 }
 
-function tick(): void {
-	const now = performance.now();
+/**
+ * Each animation frame: a running desktop's new pixels go straight from its
+ * VM onto its card (a few times a second) and the open viewer (every frame).
+ * A desktop with no screen yet shows the status it reports over the pod network.
+ */
+function render(now: number): void {
 	for (const view of views.values()) {
-		const interval = view === viewing ? 100 : view.status?.phase === "running" ? 700 : 1000;
-		if (!view.client || view.busy || now - view.lastPoll < interval) continue;
-		view.busy = true;
-		view.lastPoll = now;
-		void poll(view, view.client).finally(() => (view.busy = false));
+		const screen = screens.get(view.uid);
+		if (!screen) {
+			showStatus(view, now);
+			continue;
+		}
+		if (view !== viewing && now - view.lastDraw < THUMBNAIL_INTERVAL_MS) continue;
+		if (screen.frameSeq === view.drawn) {
+			screen.requestFrame();
+			continue;
+		}
+		draw(view, screen);
+		view.lastDraw = now;
+	}
+	requestAnimationFrame(render);
+}
+
+function draw(view: DesktopView, screen: DesktopScreen): void {
+	view.drawn = screen.frameSeq;
+	const frame = screen.frame(view.pixels?.data);
+	if (!frame) return;
+	if (frame.data !== view.pixels?.data) {
+		// The first frame, or a new mode: frame() made its own array, which may be shared memory.
+		view.pixels = new ImageData(new Uint8ClampedArray(frame.data), frame.width, frame.height);
+	}
+	const holder = $<HTMLElement>(".screen", view.card);
+	let canvas = holder.querySelector("canvas");
+	if (!canvas) holder.replaceChildren((canvas = document.createElement("canvas")));
+	for (const target of view === viewing ? [canvas, viewerScreen] : [canvas]) {
+		if (target.width !== frame.width || target.height !== frame.height) {
+			target.width = frame.width;
+			target.height = frame.height;
+		}
+		target.getContext("2d")!.putImageData(view.pixels, 0, 0);
 	}
 }
 
-async function poll(view: DesktopView, client: DesktopClient): Promise<void> {
-	if (view.status?.phase !== "running" || view.seq < 0) {
-		view.status = await client.status();
-		const placeholder = view.card.querySelector<HTMLElement>(".placeholder");
-		if (placeholder) placeholder.textContent = view.status ? view.status.detail : "";
+function showStatus(view: DesktopView, now: number): void {
+	const holder = $<HTMLElement>(".screen", view.card);
+	if (!holder.querySelector(".placeholder")) {
+		holder.innerHTML = `<div class="placeholder"></div>`;
+		view.drawn = -1;
+		view.pixels = undefined;
 	}
-	if (view.status?.phase !== "running") return;
-	const frame = await client.frame(view.seq);
-	if (!frame) return;
-	view.seq = frame.seq;
-	const src = `data:image/jpeg;base64,${frame.jpeg}`;
-	const screen = $<HTMLElement>(".screen", view.card);
-	let img = screen.querySelector("img");
-	if (!img) {
-		screen.replaceChildren((img = document.createElement("img")));
-		img.alt = "";
-		img.draggable = false;
-	}
-	img.src = src;
-	if (view === viewing) viewerScreen.src = src;
+	const client = view.client;
+	if (!client || view.busy || now - view.lastPoll < STATUS_INTERVAL_MS) return;
+	view.busy = true;
+	view.lastPoll = now;
+	void client.status().then((status) => {
+		view.status = status;
+		$<HTMLElement>(".placeholder", view.card).textContent = status?.detail ?? "";
+	}).finally(() => (view.busy = false));
 }
 
 const viewer = $<HTMLDivElement>("#viewer");
-const viewerScreen = $<HTMLImageElement>("#viewer-screen");
-let queue: DesktopInput[] = [];
-let pendingMove: DesktopInput | undefined;
-let sending = false;
+const viewerScreen = $<HTMLCanvasElement>("#viewer-screen");
 
 function openViewer(uid: string): void {
 	const view = views.get(uid);
-	if (!view?.client) return;
+	if (!view || !screens.has(uid)) return;
 	viewing = view;
+	view.drawn = -1;
 	$<HTMLElement>("#viewer-title").textContent = view.name;
-	viewerScreen.src = view.card.querySelector<HTMLImageElement>(".screen img")?.src ?? "";
 	viewer.hidden = false;
 	shell?.blur();
 }
 
 function closeViewer(): void {
-	void viewing?.client?.input([{ t: "release" }]);
+	send({ t: "release" });
 	viewing = undefined;
 	viewer.hidden = true;
-	queue = [];
-	pendingMove = undefined;
 }
 
 function send(ev: DesktopInput): void {
-	if (pendingMove) {
-		queue.push(pendingMove);
-		pendingMove = undefined;
-	}
-	queue.push(ev);
-	void flush();
-}
-
-async function flush(): Promise<void> {
-	const client = viewing?.client;
-	if (sending || !client) return;
-	if (pendingMove) {
-		queue.push(pendingMove);
-		pendingMove = undefined;
-	}
-	if (!queue.length) return;
-	const batch = queue;
-	queue = [];
-	sending = true;
-	await client.input(batch);
-	sending = false;
-	void flush();
+	if (viewing) screens.get(viewing.uid)?.input(ev);
 }
 
 function pointer(e: MouseEvent): { x: number; y: number } {
@@ -203,10 +216,7 @@ function pointer(e: MouseEvent): { x: number; y: number } {
 
 function wireViewer(): void {
 	$<HTMLButtonElement>("#viewer-close").onclick = closeViewer;
-	viewerScreen.addEventListener("pointermove", (e) => {
-		pendingMove = { t: "move", ...pointer(e) };
-		void flush();
-	});
+	viewerScreen.addEventListener("pointermove", (e) => send({ t: "move", ...pointer(e) }));
 	viewerScreen.addEventListener("pointerdown", (e) => {
 		e.preventDefault();
 		send({ t: "move", ...pointer(e) });
